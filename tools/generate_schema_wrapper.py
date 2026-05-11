@@ -320,6 +320,8 @@ class _EncodingMixin:
         encoding = copy._get('encoding', {{}})
         if isinstance(encoding, core.VegaLiteSchema):
             encoding = {{k: v for k, v in encoding._kwds.items() if v is not Undefined}}
+        # Sync aggregates in tooltip to match those in new encodings
+        encoding = sync_encoding_aggregates(encoding, kwargs)
         # update with the new encodings, and apply them to the copy
         encoding.update(kwargs)
         copy.encoding = core.FacetedEncoding(**encoding)
@@ -882,7 +884,7 @@ def generate_vegalite_channel_wrappers(fp: Path, /) -> ModuleDef[list[str]]:
         "from typing import Any, overload, Literal, Union, TypedDict",
         "import narwhals.stable.v1 as nw",
         "from altair.utils import infer_encoding_types as _infer_encoding_types",
-        "from altair.utils import parse_shorthand",
+        "from altair.utils import parse_shorthand, sync_encoding_aggregates",
         "from altair.utils.schemapi import Undefined, with_property_setters",
         "from . import core",
         "from ._typing import * # noqa: F403",

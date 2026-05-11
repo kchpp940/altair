@@ -2314,3 +2314,159 @@ def test_chart_with_mixed_missing_values():
     assert dataset_values[2]["value"] is None
     assert dataset_values[1]["category"] is None
     assert dataset_values[3]["category"] == ""
+
+
+def test_encoding_aggregate_no_sync_when_explicit_tooltip():
+    data = pd.DataFrame({
+        'category': ['A', 'B', 'A', 'B'],
+        'value': [10, 20, 30, 40]
+    })
+
+    base = alt.Chart(data).mark_bar().encode(
+        x='category:N',
+        tooltip=['category:N', 'sum(value):Q']
+    )
+
+    chart = base.encode(y='mean(value):Q', tooltip=['category:N', 'min(value):Q'])
+    spec = chart.to_dict()
+
+    assert spec['encoding']['y']['aggregate'] == 'mean'
+
+    tooltip = spec['encoding']['tooltip']
+    for tip in tooltip:
+        if isinstance(tip, dict) and tip.get('field') == 'value':
+            assert tip['aggregate'] == 'min'
+
+
+def test_layered_chart_tooltip_aggregate_sync():
+    data = pd.DataFrame({
+        'category': ['A', 'B', 'A', 'B'],
+        'value': [10, 20, 30, 40]
+    })
+
+    base = alt.Chart(data).encode(
+        x='category:N',
+        color='category:N',
+        tooltip=['category:N', 'sum(value):Q']
+    )
+
+    bar = base.mark_bar().encode(y='sum(value):Q')
+    point = base.mark_point().encode(y='mean(value):Q')
+
+    layered = bar + point
+    spec = layered.to_dict()
+
+    assert len(spec['layer']) == 2
+
+    layer0 = spec['layer'][0]
+    assert layer0['encoding']['y']['aggregate'] == 'sum'
+    tooltip0 = layer0['encoding']['tooltip']
+    for tip in tooltip0:
+        if isinstance(tip, dict) and tip.get('field') == 'value':
+            assert tip['aggregate'] == 'sum'
+
+    layer1 = spec['layer'][1]
+    assert layer1['encoding']['y']['aggregate'] == 'mean'
+    tooltip1 = layer1['encoding']['tooltip']
+    for tip in tooltip1:
+        if isinstance(tip, dict) and tip.get('field') == 'value':
+            assert tip['aggregate'] == 'mean'
+
+
+def test_encoding_aggregate_sync_multiple_fields():
+    data = pd.DataFrame({
+        'category': ['A', 'B', 'A', 'B'],
+        'value1': [10, 20, 30, 40],
+        'value2': [1, 2, 3, 4]
+    })
+
+    base = alt.Chart(data).mark_bar().encode(
+        x='category:N',
+        tooltip=['category:N', 'sum(value1):Q', 'mean(value2):Q']
+    )
+
+    chart = base.encode(y='count(value1):Q', color='max(value2):Q')
+    spec = chart.to_dict()
+
+    assert spec['encoding']['y']['aggregate'] == 'count'
+    assert spec['encoding']['color']['aggregate'] == 'max'
+
+    tooltip = spec['encoding']['tooltip']
+    for tip in tooltip:
+        if isinstance(tip, dict):
+            field = tip.get('field')
+            aggregate = tip.get('aggregate')
+            if field == 'value1':
+                assert aggregate == 'count'
+            elif field == 'value2':
+                assert aggregate == 'max'
+
+
+def test_encoding_aggregate_no_sync_when_no_tooltip():
+    data = pd.DataFrame({
+        'category': ['A', 'B', 'A', 'B'],
+        'value': [10, 20, 30, 40]
+    })
+
+    base = alt.Chart(data).mark_bar().encode(
+        x='category:N',
+        y='sum(value):Q'
+    )
+
+    chart = base.encode(y='mean(value):Q')
+    spec = chart.to_dict()
+
+    assert spec['encoding']['y']['aggregate'] == 'mean'
+    assert 'tooltip' not in spec['encoding']
+
+
+def test_encoding_aggregate_no_sync_when_no_matching_field():
+    data = pd.DataFrame({
+        'category': ['A', 'B', 'A', 'B'],
+        'value1': [10, 20, 30, 40],
+        'value2': [1, 2, 3, 4]
+    })
+
+    base = alt.Chart(data).mark_bar().encode(
+        x='category:N',
+        y='sum(value1):Q',
+        tooltip=['category:N', 'mean(value2):Q']
+    )
+
+    chart = base.encode(y='count(value1):Q')
+    spec = chart.to_dict()
+
+    assert spec['encoding']['y']['aggregate'] == 'count'
+
+    tooltip = spec['encoding']['tooltip']
+    for tip in tooltip:
+        if isinstance(tip, dict) and tip.get('field') == 'value2':
+            assert tip['aggregate'] == 'mean'
+
+
+def test_base_chart_tooltip_unchanged_after_sync():
+    data = pd.DataFrame({
+        'category': ['A', 'B', 'A', 'B'],
+        'value': [10, 20, 30, 40]
+    })
+
+    base = alt.Chart(data).mark_bar().encode(
+        x='category:N',
+        tooltip=['category:N', 'sum(value):Q']
+    )
+
+    base_spec = base.to_dict()
+    chart = base.encode(y='mean(value):Q')
+    chart_spec = chart.to_dict()
+
+    base_tooltip = base_spec['encoding']['tooltip']
+    for tip in base_tooltip:
+        if isinstance(tip, dict) and tip.get('field') == 'value':
+            assert tip['aggregate'] == 'sum'
+
+    chart_tooltip = chart_spec['encoding']['tooltip']
+    for tip in chart_tooltip:
+        if isinstance(tip, dict) and tip.get('field') == 'value':
+            assert tip['aggregate'] == 'mean'
+
+    assert base is not chart

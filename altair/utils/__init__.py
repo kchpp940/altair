@@ -6,6 +6,7 @@ from .core import (
     parse_shorthand,
     sanitize_narwhals_dataframe,
     sanitize_pandas_dataframe,
+    sync_encoding_aggregates,
     update_nested,
     use_signature,
     use_signature_func,

@@ -1007,3 +1007,156 @@ def infer_encoding_types(args: tuple[Any, ...], kwargs: dict[str, Any]):
             raise ValueError(msg)
 
     return cache.infer_encoding_types(kwargs)
+
+
+def _get_field_aggregate(encoding_value: Any) -> tuple[str | None, str | None]:
+    """
+    Extract field and aggregate from an encoding value.
+
+    Returns a tuple of (field, aggregate) where either can be None.
+    """
+    if encoding_value is None or encoding_value is Undefined:
+        return None, None
+
+    if isinstance(encoding_value, str):
+        parsed = parse_shorthand(encoding_value)
+        return parsed.get("field"), parsed.get("aggregate")
+
+    if isinstance(encoding_value, dict):
+        return encoding_value.get("field"), encoding_value.get("aggregate")
+
+    if isinstance(encoding_value, SchemaBase):
+        d = encoding_value.to_dict()
+        return d.get("field"), d.get("aggregate")
+
+    return None, None
+
+
+def _build_field_to_aggregate_map(
+    encodings: dict[str, Any],
+) -> dict[str, str]:
+    """
+    Build a mapping from field name to aggregate from encoding channels.
+
+    Only includes channels that are not tooltip, detail, or order
+    (which are list-like channels).
+    """
+    field_to_agg: dict[str, str] = {}
+
+    list_like_channels = {"tooltip", "detail", "order"}
+
+    for channel, value in encodings.items():
+        if channel in list_like_channels:
+            continue
+        field, aggregate = _get_field_aggregate(value)
+        if field and aggregate:
+            field_to_agg[field] = aggregate
+
+    return field_to_agg
+
+
+def _sync_tooltip_aggregates(
+    existing_tooltip: Any, field_to_agg: dict[str, str]
+) -> Any:
+    """
+    Sync aggregates in tooltip to match those in other encoding channels.
+
+    If a field in tooltip has an aggregate that differs from the aggregate
+    used in other channels (like x, y, color, etc.), update it to match.
+    """
+    if existing_tooltip is None or existing_tooltip is Undefined:
+        return existing_tooltip
+
+    if not field_to_agg:
+        return existing_tooltip
+
+    if isinstance(existing_tooltip, str):
+        field, aggregate = _get_field_aggregate(existing_tooltip)
+        if field in field_to_agg and aggregate != field_to_agg[field]:
+            type_str = ""
+            parsed = parse_shorthand(existing_tooltip)
+            if "type" in parsed:
+                type_code = TYPECODE_MAP.get(parsed["type"], parsed["type"])
+                type_str = f":{type_code}"
+            return f"{field_to_agg[field]}({field}){type_str}"
+        return existing_tooltip
+
+    if isinstance(existing_tooltip, (list, tuple)):
+        result = []
+        for item in existing_tooltip:
+            result.append(_sync_tooltip_aggregates(item, field_to_agg))
+        return type(existing_tooltip)(result)
+
+    if isinstance(existing_tooltip, dict):
+        field = existing_tooltip.get("field")
+        aggregate = existing_tooltip.get("aggregate")
+        if field in field_to_agg and aggregate != field_to_agg[field]:
+            new_tooltip = dict(existing_tooltip)
+            new_tooltip["aggregate"] = field_to_agg[field]
+            return new_tooltip
+        return existing_tooltip
+
+    if isinstance(existing_tooltip, SchemaBase):
+        d = existing_tooltip.to_dict()
+        field = d.get("field")
+        aggregate = d.get("aggregate")
+        if field in field_to_agg and aggregate != field_to_agg[field]:
+            new_dict = dict(d)
+            new_dict["aggregate"] = field_to_agg[field]
+            return type(existing_tooltip).from_dict(new_dict, validate=False)
+        return existing_tooltip
+
+    return existing_tooltip
+
+
+def sync_encoding_aggregates(
+    existing_encoding: dict[str, Any],
+    new_encodings: dict[str, Any],
+    force_sync: bool = False,
+) -> dict[str, Any]:
+    """
+    Sync aggregates between encoding channels.
+
+    When new encodings are provided, check if any fields have aggregates
+    that differ from those in existing tooltip. If so, update the tooltip
+    aggregates to match.
+
+    This ensures consistency when using patterns like:
+        base = Chart(data).encode(tooltip=['sum(value)'])
+        chart = base.encode(y='mean(value)')  # tooltip should now use mean
+
+    IMPORTANT: This only syncs when the user does NOT explicitly provide
+    a new tooltip in the same encode() call. If the user explicitly provides
+    a tooltip, we assume they want that specific tooltip and do not sync.
+
+    Parameters
+    ----------
+    existing_encoding : dict
+        The existing encoding dictionary
+    new_encodings : dict
+        The new encodings being added
+    force_sync : bool, default False
+        If True, sync even if tooltip is in new_encodings. This should only
+        be used in specific cases where you know the tooltip should be synced.
+
+    Returns
+    -------
+    dict
+        The updated existing_encoding with synced aggregates
+    """
+    if "tooltip" not in existing_encoding:
+        return existing_encoding
+
+    if not force_sync and "tooltip" in new_encodings:
+        return existing_encoding
+
+    field_to_agg = _build_field_to_aggregate_map(new_encodings)
+
+    if field_to_agg:
+        existing_tooltip = existing_encoding["tooltip"]
+        synced_tooltip = _sync_tooltip_aggregates(existing_tooltip, field_to_agg)
+        if synced_tooltip is not existing_tooltip:
+            existing_encoding = dict(existing_encoding)
+            existing_encoding["tooltip"] = synced_tooltip
+
+    return existing_encoding

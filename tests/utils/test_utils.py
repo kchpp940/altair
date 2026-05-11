@@ -434,3 +434,84 @@ def test_sanitize_mixed_missing_values():
     assert "NaN" not in json_str
     assert "nan" not in json_str
     assert "NaT" not in json_str
+
+
+def test_sync_encoding_aggregates_does_not_mutate_original():
+    from altair.utils.core import sync_encoding_aggregates
+
+    existing_encoding = {
+        'x': 'category:N',
+        'tooltip': ['category:N', 'sum(value):Q']
+    }
+
+    existing_encoding_copy = {
+        'x': 'category:N',
+        'tooltip': ['category:N', 'sum(value):Q']
+    }
+
+    new_encodings = {'y': 'mean(value):Q'}
+
+    result = sync_encoding_aggregates(existing_encoding, new_encodings)
+
+    assert existing_encoding == existing_encoding_copy
+
+    result_tooltip = result['tooltip']
+    for tip in result_tooltip:
+        if isinstance(tip, str) and 'sum(value)' in tip:
+            assert tip == 'mean(value):Q'
+
+
+def test_sync_encoding_aggregates_inherited_tooltip_syncs():
+    from altair.utils.core import sync_encoding_aggregates
+
+    existing_encoding = {
+        'x': 'category:N',
+        'tooltip': ['category:N', 'sum(value):Q']
+    }
+
+    new_encodings = {'y': 'mean(value):Q'}
+
+    result = sync_encoding_aggregates(existing_encoding, new_encodings)
+
+    result_tooltip = result['tooltip']
+    for tip in result_tooltip:
+        if isinstance(tip, str) and 'value' in tip:
+            assert tip == 'mean(value):Q'
+
+
+def test_sync_encoding_aggregates_explicit_tooltip_not_synced():
+    from altair.utils.core import sync_encoding_aggregates
+
+    existing_encoding = {
+        'x': 'category:N',
+        'tooltip': ['category:N', 'sum(value):Q']
+    }
+
+    new_encodings = {'y': 'mean(value):Q', 'tooltip': ['category:N', 'min(value):Q']}
+
+    result = sync_encoding_aggregates(existing_encoding, new_encodings)
+
+    assert result is existing_encoding
+
+    result_tooltip = result['tooltip']
+    for tip in result_tooltip:
+        if isinstance(tip, str) and 'value' in tip:
+            assert tip == 'sum(value):Q'
+
+
+def test_sync_encoding_aggregates_force_sync_overrides_explicit_tooltip():
+    from altair.utils.core import sync_encoding_aggregates
+
+    existing_encoding = {
+        'x': 'category:N',
+        'tooltip': ['category:N', 'sum(value):Q']
+    }
+
+    new_encodings = {'y': 'mean(value):Q', 'tooltip': ['category:N', 'min(value):Q']}
+
+    result = sync_encoding_aggregates(existing_encoding, new_encodings, force_sync=True)
+
+    result_tooltip = result['tooltip']
+    for tip in result_tooltip:
+        if isinstance(tip, str) and 'value' in tip:
+            assert tip == 'mean(value):Q'
