@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import jsonschema
 import narwhals.stable.v1 as nw
+import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
@@ -2183,3 +2184,133 @@ def test_concat_faceted_two_shared_params_both_views_issue_3954():
     view1 = _view_name_of_concat_cell(vconcat[1])
     for p in params:
         assert set(p["views"]) == {view0, view1}
+
+
+def test_chart_with_missing_values_datetime_nat():
+    data = pd.DataFrame({
+        "date": pd.to_datetime(["2020-01-01", "2020-01-02", None, "2020-01-04"]),
+        "value": [1.5, 2.5, 3.5, 4.5]
+    })
+    chart = alt.Chart(data).mark_point().encode(x="date", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "temporal"
+    assert spec["encoding"]["y"]["type"] == "quantitative"
+
+    json_str = json.dumps(spec)
+    assert "NaN" not in json_str
+    assert "NaT" not in json_str
+
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[2]["date"] is None
+
+
+def test_chart_with_missing_values_numeric():
+    data = pd.DataFrame({
+        "x": [1, 2, np.nan, 4, 5],
+        "y": [10, 20, 30, np.nan, 50]
+    })
+    chart = alt.Chart(data).mark_point().encode(x="x", y="y")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "quantitative"
+    assert spec["encoding"]["y"]["type"] == "quantitative"
+
+    json_str = json.dumps(spec)
+    assert "NaN" not in json_str
+    assert "nan" not in json_str
+
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[2]["x"] is None
+    assert dataset_values[3]["y"] is None
+
+
+def test_chart_with_missing_values_categorical():
+    data = pd.DataFrame({
+        "category": ["A", "B", None, "", "A"],
+        "value": [10, 20, 30, 40, 50]
+    })
+    chart = alt.Chart(data).mark_bar().encode(x="category", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "nominal"
+    assert spec["encoding"]["y"]["type"] == "quantitative"
+
+    json_str = json.dumps(spec)
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[2]["category"] is None
+    assert dataset_values[3]["category"] == ""
+
+
+@pytest.mark.skipif(
+    not hasattr(pd, "Int64Dtype"),
+    reason=f"Nullable integers not supported in pandas v{pd.__version__}",
+)
+def test_chart_with_nullable_integer_missing_values():
+    data = pd.DataFrame({
+        "x": pd.array([1, 2, None, 4, 5], dtype="Int64"),
+        "y": [10, 20, 30, 40, 50]
+    })
+    chart = alt.Chart(data).mark_point().encode(x="x", y="y")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "quantitative"
+    assert spec["encoding"]["y"]["type"] == "quantitative"
+
+    json_str = json.dumps(spec)
+    assert "NaN" not in json_str
+
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[2]["x"] is None
+
+
+def test_chart_with_all_missing_values_column():
+    data = pd.DataFrame({
+        "x": [np.nan, np.nan, np.nan],
+        "color": [None, None, None],
+        "value": [1, 2, 3]
+    })
+    chart = alt.Chart(data).mark_point().encode(x="x", y="value", color="color")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "quantitative"
+    assert spec["encoding"]["color"]["type"] == "nominal"
+
+    dataset_values = next(iter(spec["datasets"].values()))
+    for i in range(3):
+        assert dataset_values[i]["x"] is None
+        assert dataset_values[i]["color"] is None
+
+    data_json = json.dumps(dataset_values)
+    assert "NaN" not in data_json
+    assert "nan" not in data_json
+
+
+def test_chart_with_mixed_missing_values():
+    data = pd.DataFrame({
+        "date": pd.to_datetime(["2020-01-01", "2020-01-02", None, "2020-01-04", "2020-01-05"]),
+        "value": [1.5, 2.5, np.nan, 4.5, 5.5],
+        "category": ["A", None, "B", "", "A"],
+    })
+    chart = alt.Chart(data).mark_point().encode(
+        x="date",
+        y="value",
+        color="category"
+    )
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "temporal"
+    assert spec["encoding"]["y"]["type"] == "quantitative"
+    assert spec["encoding"]["color"]["type"] == "nominal"
+
+    json_str = json.dumps(spec)
+    assert "NaN" not in json_str
+    assert "nan" not in json_str
+    assert "NaT" not in json_str
+
+    dataset_values = next(iter(spec["datasets"].values()))
+
+    assert dataset_values[2]["date"] is None
+    assert dataset_values[2]["value"] is None
+    assert dataset_values[1]["category"] is None
+    assert dataset_values[3]["category"] == ""

@@ -248,6 +248,7 @@ def infer_vegalite_type_for_pandas(
         "integer",
         "mixed-integer",
         "complex",
+        "integer-na",
     }:
         return "quantitative"
     elif typ == "categorical" and hasattr(data, "cat") and data.cat.ordered:
@@ -416,8 +417,9 @@ def sanitize_pandas_dataframe(df: _PandasDataFrameT) -> _PandasDataFrameT:  # no
             # parses full ISO-8601 dates as local time, and dates in Vega and
             # Vega-Lite are displayed in local time by default.
             # (see https://github.com/vega/altair/issues/1027)
-            df[col_name] = (
-                df[col_name].apply(lambda x: x.isoformat()).replace("NaT", "")
+            col = df[col_name]
+            df[col_name] = col.apply(
+                lambda x: x.isoformat() if pd.notna(x) else None
             )
         elif dtype_name.startswith("timedelta"):
             msg = (

@@ -34,6 +34,45 @@ def test_infer_vegalite_type():
         _check([], "nominal")
 
 
+def test_infer_vegalite_type_with_nan():
+    def _check(arr, typ):
+        assert infer_vegalite_type_for_pandas(arr) == typ
+
+    _check(pd.Series([1, 2, np.nan, 4, 5]), "quantitative")
+    _check(pd.Series([1, 2, None, 4, 5]), "quantitative")
+    _check(pd.Series([np.nan, np.nan, np.nan]), "quantitative")
+    _check(pd.Series([None, None, None]), "nominal")
+    _check(pd.Series(["a", "b", np.nan, "d"]), "nominal")
+    _check(pd.Series(["a", "b", None, "d"]), "nominal")
+    _check(pd.Series(["a", "b", "", "d"]), "nominal")
+    _check(pd.Series(["", "", ""]), "nominal")
+
+
+@pytest.mark.skipif(
+    not hasattr(pd, "Int64Dtype"),
+    reason=f"Nullable integers not supported in pandas v{pd.__version__}",
+)
+def test_infer_vegalite_type_nullable_integer():
+    def _check(arr, typ):
+        assert infer_vegalite_type_for_pandas(arr) == typ
+
+    _check(pd.Series(pd.array([1, 2, None, 4, 5], dtype="Int64")), "quantitative")
+    _check(pd.Series(pd.array([1, 2, 3, 4, 5], dtype="Int64")), "quantitative")
+    _check(pd.Series(pd.array([1.0, 2.0, None, 4.0, 5.0], dtype="Float64")), "quantitative")
+
+
+@pytest.mark.skipif(
+    not hasattr(pd, "BooleanDtype"),
+    reason=f"Nullable boolean not supported in pandas v{pd.__version__}",
+)
+def test_infer_vegalite_type_nullable_boolean():
+    def _check(arr, typ):
+        assert infer_vegalite_type_for_pandas(arr) == typ
+
+    _check(pd.Series(pd.array([True, False, None], dtype="boolean")), "nominal")
+    _check(pd.Series(pd.array([True, False, True], dtype="boolean")), "nominal")
+
+
 def test_sanitize_dataframe():
     # create a dataframe with various types
     df = pd.DataFrame(
@@ -299,3 +338,99 @@ def test_sanitize_boolean_dtype():
         "none": [None, None, None],
         "bool": [True, False, True],
     }
+
+
+def test_sanitize_datetime_nat_becomes_none():
+    df = pd.DataFrame({
+        "date": pd.to_datetime(["2020-01-01", "2020-01-02", None, "2020-01-04"]),
+        "value": [1.5, np.nan, 3.0, 4.0]
+    })
+    df_clean = sanitize_pandas_dataframe(df)
+
+    assert df_clean["date"].iloc[0] == "2020-01-01T00:00:00"
+    assert df_clean["date"].iloc[1] == "2020-01-02T00:00:00"
+    assert df_clean["date"].iloc[2] is None
+    assert df_clean["date"].iloc[3] == "2020-01-04T00:00:00"
+
+    records = df_clean.to_dict(orient="records")
+    json_str = json.dumps(records)
+    assert '"date": null' in json_str
+
+
+def test_sanitize_empty_strings_preserved():
+    df = pd.DataFrame({
+        "category": ["A", "B", "", "D"],
+        "value": [1, 2, 3, 4]
+    })
+    df_clean = sanitize_pandas_dataframe(df)
+
+    assert list(df_clean["category"]) == ["A", "B", "", "D"]
+
+    records = df_clean.to_dict(orient="records")
+    json_str = json.dumps(records)
+    assert '"category": ""' in json_str
+
+
+def test_sanitize_all_missing_columns():
+    df = pd.DataFrame({
+        "all_nan": [np.nan, np.nan, np.nan],
+        "all_none": [None, None, None],
+        "value": [1, 2, 3]
+    })
+    df_clean = sanitize_pandas_dataframe(df)
+
+    assert list(df_clean["all_nan"]) == [None, None, None]
+    assert list(df_clean["all_none"]) == [None, None, None]
+
+    records = df_clean.to_dict(orient="records")
+    json.dumps(records)
+
+
+@pytest.mark.skipif(
+    not hasattr(pd, "Int64Dtype"),
+    reason=f"Nullable integers not supported in pandas v{pd.__version__}",
+)
+def test_sanitize_nullable_integer_with_missing_values():
+    df = pd.DataFrame({
+        "nullable_int": pd.array([1, 2, None, 4, 5], dtype="Int64"),
+        "nullable_float": pd.array([1.0, 2.0, None, 4.0, 5.0], dtype="Float64"),
+        "regular_float": [1.0, 2.0, np.nan, 4.0, 5.0]
+    })
+    df_clean = sanitize_pandas_dataframe(df)
+
+    result_python = {col_name: list(col) for col_name, col in df_clean.items()}
+    assert result_python == {
+        "nullable_int": [1, 2, None, 4, 5],
+        "nullable_float": [1.0, 2.0, None, 4.0, 5.0],
+        "regular_float": [1.0, 2.0, None, 4.0, 5.0]
+    }
+
+    records = df_clean.to_dict(orient="records")
+    json_str = json.dumps(records)
+    assert "NaN" not in json_str
+    assert "nan" not in json_str
+
+
+def test_sanitize_mixed_missing_values():
+    df = pd.DataFrame({
+        "date": pd.to_datetime(["2020-01-01", "2020-01-02", None, "2020-01-04", "2020-01-05"]),
+        "value": [1.5, 2.5, np.nan, 4.5, 5.5],
+        "category": ["A", None, "B", "", "A"],
+    })
+    df_clean = sanitize_pandas_dataframe(df)
+
+    assert df_clean["date"].iloc[2] is None
+    assert df_clean["value"].iloc[2] is None
+    assert df_clean["category"].iloc[1] is None
+    assert df_clean["category"].iloc[3] == ""
+
+    records = df_clean.to_dict(orient="records")
+    json_str = json.dumps(records)
+
+    assert '"date": null' in json_str
+    assert '"value": null' in json_str
+    assert '"category": null' in json_str
+    assert '"category": ""' in json_str
+    assert "NaN" not in json_str
+    assert "nan" not in json_str
+    assert "NaT" not in json_str
