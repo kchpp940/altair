@@ -6,6 +6,7 @@ import io
 import itertools
 import json
 import operator
+import re
 import sys
 import typing as t
 import warnings
@@ -5231,6 +5232,8 @@ def _view_name_for_param(subchart: ChartType, is_concat: bool) -> str:
     """View name for this subchart to add to a param's views."""
     if isinstance(subchart, Chart):
         return subchart.name
+    if isinstance(subchart, LayerChart) and subchart.layer:
+        return subchart.layer[0].name
     if is_concat and isinstance(subchart, FacetChart):
         spec = subchart.spec
         if isinstance(spec, Chart):
@@ -5274,7 +5277,7 @@ def _combine_subchart_params(  # noqa: C901
             base_name = subchart._get_view_hash_name()
             subchart.name = f"{base_name}_{i}"
 
-        # In concat, FacetCharts get the same content-hash view name; disambiguate by position.
+        # In concat, FacetCharts and LayerCharts get the same content-hash view name; disambiguate by position.
         if is_concat and isinstance(subchart, FacetChart):
             spec = subchart.spec
             subchart.spec = spec.copy(deep=True)
@@ -5283,6 +5286,47 @@ def _combine_subchart_params(  # noqa: C901
                 spec.layer[0].name = f"{_view_base_for_chart(spec.layer[0])}_{i}"
             elif isinstance(spec, Chart):
                 spec.name = f"{_view_base_for_chart(spec)}_{i}"
+        elif is_concat and isinstance(subchart, LayerChart) and subchart.layer:
+            # For LayerChart in concat, ensure the first layer needs a unique name.
+            # Only rename if:
+            # 1. The layer doesn't have a name, OR
+            # 2. The layer has an auto-generated name:
+            #    - Matches the pattern 'view_<16hex>_<num>' (set by Altair during
+            #      internal LayerChart composition)
+            #    - AND the base name (without position suffix) matches the current
+            #      content hash, proving it was auto-generated and not explicitly set
+            # This is similar to how regular Charts are renamed in concat via _needs_name.
+            if isinstance(subchart.layer[0], Chart):
+                layer = subchart.layer[0]
+                # Auto-generated names follow the pattern: view_<16 hex chars>_<number>
+                # e.g., view_8d6d510abc951f94_0, view_90ecaad8dc574104_1
+                AUTO_NAME_PATTERN = re.compile(r"^view_[0-9a-f]{16}_\d+$")
+                current_name = layer.name if not utils.is_undefined(layer.name) else ""
+                is_auto_generated = utils.is_undefined(layer.name)
+
+                if not is_auto_generated and current_name:
+                    # Check if name matches auto-generated pattern AND content hash
+                    match = AUTO_NAME_PATTERN.match(current_name)
+                    if match:
+                        # Extract base name (remove position suffix)
+                        base_name = _view_base_for_chart(layer)
+                        # Get current content hash
+                        current_hash = layer._get_view_hash_name()
+                        # If base name matches current hash, it's truly auto-generated
+                        # (user couldn't have known the exact content hash in advance)
+                        if base_name == current_hash:
+                            is_auto_generated = True
+
+                if is_auto_generated:
+                    old_name = current_name
+                    base_name = _view_base_for_chart(layer)
+                    new_name = f"{base_name}_{i}"
+                    layer.name = new_name
+                    # Update views in subchart's params to replace old name with new name
+                    if hasattr(subchart, "params") and not utils.is_undefined(subchart.params):
+                        for param in subchart.params:
+                            if isinstance(param, core.TopLevelSelectionParameter) and param.views:
+                                param.views = [new_name if v == old_name else v for v in param.views]
 
         for param in subchart.params:
             p = _prepare_to_lift(param)
