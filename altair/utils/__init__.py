@@ -24,6 +24,11 @@ from .core import (
     use_signature,
     use_signature_func,
 )
+from .data_quality import (
+    DataQualityChecker,
+    DataQualityIssue,
+    DataQualityReport,
+)
 from .deprecation import AltairDeprecationWarning, deprecated, deprecated_warn
 from .html import spec_to_html
 from .plugin_registry import PluginRegistry
@@ -52,6 +57,9 @@ __all__ = (
     "TypeInferenceMetadata",
     "VERSIONS",
     "AltairDeprecationWarning",
+    "DataQualityChecker",
+    "DataQualityIssue",
+    "DataQualityReport",
     "Optional",
     "PluginRegistry",
     "SchemaBase",

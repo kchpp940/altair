@@ -19,6 +19,10 @@ import narwhals.stable.v1 as nw
 from altair import theme, utils
 from altair.expr import core as _expr_core
 from altair.utils import Optional, SchemaBase, Undefined
+from altair.utils.data_quality import (
+    DataQualityChecker,
+    DataQualityReport,
+)
 from altair.utils._vegafusion_data import (
     compile_with_vegafusion as _compile_with_vegafusion,
 )
@@ -2322,6 +2326,92 @@ class TopLevelMixin(mixins.ConfigMethodMixin):
 
         webbrowser.open(self.to_url(fullscreen=fullscreen, validate=validate))
 
+    def check_data_quality(
+        self,
+        check_missing: bool = True,
+        check_high_cardinality: bool = True,
+        check_mixed_types: bool = True,
+        check_mixed_date_formats: bool = True,
+        high_cardinality_threshold: int | None = None,
+        mixed_type_threshold: float | None = None,
+        recursive: bool = True,
+        *,
+        warn: bool = False,
+    ) -> DataQualityReport:
+        """
+        Check the chart's data for data quality issues.
+
+        Detects issues such as missing values, mixed data types, mixed date
+        formats, and high cardinality fields that may affect the quality of
+        the visualization.
+
+        For composite charts (layer, hconcat, vconcat, facet, repeat), this
+        method recursively checks all sub-charts' data by default.
+
+        Parameters
+        ----------
+        check_missing : bool, default True
+            Whether to check for missing values.
+        check_high_cardinality : bool, default True
+            Whether to check for high cardinality fields.
+        check_mixed_types : bool, default True
+            Whether to check for fields with mixed data types.
+        check_mixed_date_formats : bool, default True
+            Whether to check for fields with mixed date formats.
+        high_cardinality_threshold : int, optional
+            Threshold for high cardinality detection. Defaults to 50 unique values.
+        mixed_type_threshold : float, optional
+            Threshold (fraction of non-dominant types) for mixed type detection.
+            Defaults to 0.1 (10%).
+        recursive : bool, default True
+            Whether to recursively check composite charts (layer, hconcat,
+            vconcat, facet, repeat) and their sub-charts.
+        warn : bool, default False
+            If True, issue warnings for detected data quality issues.
+
+        Returns
+        -------
+        DataQualityReport
+            A report containing all detected data quality issues. The report
+            can be converted to JSON, emitted as warnings, or printed as a
+            human-readable summary.
+
+        Examples
+        --------
+        >>> import altair as alt
+        >>> import pandas as pd
+        >>> data = pd.DataFrame({'x': [1, 2, None, 4], 'y': ['a', 'b', 'c', 'd']})
+        >>> chart = alt.Chart(data).mark_point().encode(x='x', y='y')
+        >>> report = chart.check_data_quality()
+        >>> print(report.summary())
+        Data quality report (1 issue(s)):
+          Severity: warning: 1
+          Types: missing_values: 1
+          - WARNING: [Chart] Field 'x' has 1 (25.0%) missing values
+
+        >>> import json
+        >>> json_report = report.to_json()
+        >>> isinstance(json_report, str)
+        True
+
+        >>> for issue in report:
+        ...     print(f"{issue.severity}: {issue.message}")
+        warning: Field 'x' has 1 (25.0%) missing values
+        """
+        report = DataQualityChecker.check_chart(
+            self,
+            check_missing=check_missing,
+            check_high_cardinality=check_high_cardinality,
+            check_mixed_types=check_mixed_types,
+            check_mixed_date_formats=check_mixed_date_formats,
+            high_cardinality_threshold=high_cardinality_threshold,
+            mixed_type_threshold=mixed_type_threshold,
+            recursive=recursive,
+        )
+        if warn:
+            report.emit_warnings(stacklevel=3)
+        return report
+
     def save(
         self,
         fp: str | Path | IO[Any],
@@ -2336,8 +2426,10 @@ class TopLevelMixin(mixins.ConfigMethodMixin):
         json_kwds: dict[str, Any] | None = None,
         engine: str | None = None,
         inline: bool = False,
+        check_data_quality: bool = False,
+        data_quality_kwargs: dict[str, Any] | None = None,
         **kwargs: Any,
-    ) -> None:
+    ) -> DataQualityReport | None:
         """
         Save a chart to file in a variety of formats.
 
@@ -2381,8 +2473,31 @@ class TopLevelMixin(mixins.ConfigMethodMixin):
             If True, the required JavaScript libraries are inlined into the resulting
             html file so that it will work without an internet connection.
             The vl-convert-python package is required if True.
+        check_data_quality : bool, default False
+            If True, check the data for quality issues before saving.
+            Issues such as missing values, mixed types, mixed date formats,
+            and high cardinality will be detected and reported as warnings.
+        data_quality_kwargs : dict, optional
+            Additional keyword arguments to pass to :meth:`check_data_quality`.
+            For example, ``{'high_cardinality_threshold': 100}``.
         **kwargs :
             additional kwargs passed to spec_to_mimebundle.
+
+        Returns
+        -------
+        DataQualityReport or None
+            If ``check_data_quality=True``, returns a :class:`DataQualityReport`
+            containing any detected issues. Otherwise, returns ``None``.
+
+        Examples
+        --------
+        >>> import altair as alt
+        >>> import pandas as pd
+        >>> data = pd.DataFrame({'x': [1, 2, None], 'y': ['a', 'b', 'c']})
+        >>> chart = alt.Chart(data).mark_point().encode(x='x', y='y')
+        >>> report = chart.save('chart.html', check_data_quality=True)
+        >>> report.has_warnings
+        True
         """
         if _ := kwargs.pop("webdriver", None):
             utils.deprecated_warn(
@@ -2392,6 +2507,15 @@ class TopLevelMixin(mixins.ConfigMethodMixin):
             )
 
         from altair.utils.save import save
+
+        data_quality_kwargs = data_quality_kwargs or {}
+        report: DataQualityReport | None = None
+
+        if check_data_quality:
+            report = self.check_data_quality(
+                **data_quality_kwargs,
+                warn=True,
+            )
 
         kwds: dict[str, Any] = dict(
             chart=self,
@@ -2417,6 +2541,8 @@ class TopLevelMixin(mixins.ConfigMethodMixin):
                 save(**kwds)
         else:
             save(**kwds)
+
+        return report
 
     # Fallback for when rendering fails; the full repr is too long to be
     # useful in nearly all cases.
