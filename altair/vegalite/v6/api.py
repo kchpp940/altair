@@ -4175,6 +4175,8 @@ class Chart(
         - *Technical*: ``ignore`` will **not** be passed to child :meth:`.to_dict()`.
         """
         context = context or {}
+        from altair.utils.core import get_active_metadata_store
+
         kwds: Map = {
             "validate": validate,
             "format": format,
@@ -4182,12 +4184,22 @@ class Chart(
             "context": context,
         }
         if self.data is Undefined and "data" not in context:
-            # No data specified here or in parent: inject empty data
-            # for easier specification of datum encodings.
             copy = self.copy(deep=False)
             copy.data = core.InlineData(values=[{}])
-            return super(Chart, copy).to_dict(**kwds)
-        return super().to_dict(**kwds)
+            result = super(Chart, copy).to_dict(**kwds)
+        else:
+            result = super().to_dict(**kwds)
+
+        metadata_store = get_active_metadata_store(context)
+        if metadata_store:
+            inference_metadata = {
+                field: meta.to_dict() for field, meta in metadata_store.items()
+            }
+            if "usermeta" not in result or result["usermeta"] is None:
+                result["usermeta"] = {}
+            result["usermeta"]["_altair_inference"] = inference_metadata
+
+        return result
 
     def transformed_data(
         self, row_limit: int | None = None, exclude: Iterable[str] | None = None

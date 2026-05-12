@@ -188,7 +188,7 @@ class FieldChannelMixin:
             parsed = {}
         elif isinstance(shorthand, str):
             data: nw.DataFrame | Any = context.get("data", None)
-            parsed = parse_shorthand(shorthand, data=data)
+            parsed = parse_shorthand(shorthand, data=data, context=context)
             type_required = "type" in self._kwds  # type: ignore[attr-defined]
             type_in_shorthand = "type" in parsed
             type_defined_explicitly = self._get("type") is not Undefined  # type: ignore[attr-defined]
@@ -238,7 +238,7 @@ class ValueChannelMixin:
             if isinstance(condition, core.SchemaBase):
                 pass
             elif "field" in condition and "type" not in condition:
-                kwds = parse_shorthand(condition["field"], context.get("data", None))
+                kwds = parse_shorthand(condition["field"], context.get("data", None), context=context)
                 copy = self.copy(deep=["condition"])  # type: ignore[attr-defined]
                 copy["condition"].update(kwds)
         return super(ValueChannelMixin, copy).to_dict(

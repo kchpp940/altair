@@ -659,6 +659,20 @@ from altair.vegalite.v6.schema.core import Dict
 from altair.jupyter import JupyterChart
 from altair.expr import expr
 from altair.utils import AltairDeprecationWarning, parse_shorthand, Undefined
+from altair.utils.core import (
+    capture_inference_metadata,
+    DATE_INFERENCE_MODE_DISABLED,
+    DATE_INFERENCE_MODE_LOOSE,
+    DATE_INFERENCE_MODE_STRICT,
+    DEFAULT_DATE_INFERENCE_MODE,
+    DateInferenceMode,
+    disable_date_inference,
+    enable_date_inference_loose,
+    enable_date_inference_strict,
+    reset_date_inference_mode,
+    set_date_inference_mode,
+    TypeInferenceMetadata,
+)
 from altair import datasets, theme, typing
 
 

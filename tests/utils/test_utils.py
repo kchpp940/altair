@@ -603,3 +603,563 @@ def test_has_explicit_date_structure():
 
     for value in should_not_match:
         assert _has_explicit_date_structure(value) is False, f"Should not match: '{value}'"
+
+
+@pytest.fixture
+def reset_date_inference():
+    """Fixture to reset date inference mode after each test."""
+    from altair.utils.core import reset_date_inference_mode
+    yield
+    reset_date_inference_mode()
+
+
+class TestDateInferenceModes:
+    """Tests for the three date inference modes: strict, loose, disabled."""
+
+    def test_strict_mode_pandas(self, reset_date_inference):
+        """Test strict mode with pandas - only unambiguous formats."""
+        from altair.utils.core import (
+            infer_vegalite_type_for_pandas,
+            DateInferenceMode,
+        )
+
+        # Strict mode should accept YYYY-MM-DD
+        result = infer_vegalite_type_for_pandas(
+            pd.Series(["2020-01-01", "2020-01-02", "2020-01-03"]),
+            date_inference_mode=DateInferenceMode.STRICT,
+        )
+        assert result == "temporal"
+
+        # Strict mode should reject ambiguous DD-MM-YYYY
+        result = infer_vegalite_type_for_pandas(
+            pd.Series(["01-02-2020", "03-04-2020", "05-06-2020"]),
+            date_inference_mode=DateInferenceMode.STRICT,
+        )
+        assert result == "nominal"
+
+        # Strict mode should reject compact YYYYMMDD
+        result = infer_vegalite_type_for_pandas(
+            pd.Series(["20200101", "20200102", "20200103"]),
+            date_inference_mode=DateInferenceMode.STRICT,
+        )
+        assert result == "nominal"
+
+    def test_loose_mode_pandas(self, reset_date_inference):
+        """Test loose mode with pandas - accepts more formats."""
+        from altair.utils.core import (
+            infer_vegalite_type_for_pandas,
+            DateInferenceMode,
+        )
+
+        # Loose mode should accept DD-MM-YYYY
+        result = infer_vegalite_type_for_pandas(
+            pd.Series(["01-02-2020", "03-04-2020", "05-06-2020"]),
+            date_inference_mode=DateInferenceMode.LOOSE,
+        )
+        assert result == "temporal"
+
+        # Loose mode should accept compact YYYYMMDD
+        result = infer_vegalite_type_for_pandas(
+            pd.Series(["20200101", "20200102", "20200103"]),
+            date_inference_mode=DateInferenceMode.LOOSE,
+        )
+        assert result == "temporal"
+
+        # Loose mode should still reject regular strings
+        result = infer_vegalite_type_for_pandas(
+            pd.Series(["a", "b", "c"]),
+            date_inference_mode=DateInferenceMode.LOOSE,
+        )
+        assert result == "nominal"
+
+    def test_disabled_mode_pandas(self, reset_date_inference):
+        """Test disabled mode - never infers dates automatically."""
+        from altair.utils.core import (
+            infer_vegalite_type_for_pandas,
+            DateInferenceMode,
+        )
+
+        # Disabled mode should reject even unambiguous formats
+        result = infer_vegalite_type_for_pandas(
+            pd.Series(["2020-01-01", "2020-01-02", "2020-01-03"]),
+            date_inference_mode=DateInferenceMode.DISABLED,
+        )
+        assert result == "nominal"
+
+        # Disabled mode should reject ISO format
+        result = infer_vegalite_type_for_pandas(
+            pd.Series(["2020-01-01T00:00:00", "2020-01-02T00:00:00"]),
+            date_inference_mode=DateInferenceMode.DISABLED,
+        )
+        assert result == "nominal"
+
+    def test_strict_mode_narwhals(self, reset_date_inference):
+        """Test strict mode with narwhals DataFrame."""
+        from altair.utils.core import (
+            infer_vegalite_type_for_narwhals,
+            DateInferenceMode,
+        )
+
+        # Strict mode should accept YYYY-MM-DD
+        df = pd.DataFrame({
+            "date": ["2020-01-01", "2020-01-02", "2020-01-03"],
+            "value": [1, 2, 3]
+        })
+        df_nw = nw.from_native(df, eager_only=True)
+        result = infer_vegalite_type_for_narwhals(
+            df_nw["date"],
+            date_inference_mode=DateInferenceMode.STRICT,
+        )
+        assert result == "temporal"
+
+        # Strict mode should reject ambiguous DD-MM-YYYY
+        df = pd.DataFrame({
+            "date": ["01-02-2020", "03-04-2020", "05-06-2020"],
+            "value": [1, 2, 3]
+        })
+        df_nw = nw.from_native(df, eager_only=True)
+        result = infer_vegalite_type_for_narwhals(
+            df_nw["date"],
+            date_inference_mode=DateInferenceMode.STRICT,
+        )
+        assert result == "nominal"
+
+    def test_loose_mode_narwhals(self, reset_date_inference):
+        """Test loose mode with narwhals DataFrame."""
+        from altair.utils.core import (
+            infer_vegalite_type_for_narwhals,
+            DateInferenceMode,
+        )
+
+        # Loose mode should accept DD-MM-YYYY
+        df = pd.DataFrame({
+            "date": ["01-02-2020", "03-04-2020", "05-06-2020"],
+            "value": [1, 2, 3]
+        })
+        df_nw = nw.from_native(df, eager_only=True)
+        result = infer_vegalite_type_for_narwhals(
+            df_nw["date"],
+            date_inference_mode=DateInferenceMode.LOOSE,
+        )
+        assert result == "temporal"
+
+    def test_disabled_mode_narwhals(self, reset_date_inference):
+        """Test disabled mode with narwhals DataFrame."""
+        from altair.utils.core import (
+            infer_vegalite_type_for_narwhals,
+            DateInferenceMode,
+        )
+
+        # Disabled mode should reject even unambiguous formats
+        df = pd.DataFrame({
+            "date": ["2020-01-01", "2020-01-02", "2020-01-03"],
+            "value": [1, 2, 3]
+        })
+        df_nw = nw.from_native(df, eager_only=True)
+        result = infer_vegalite_type_for_narwhals(
+            df_nw["date"],
+            date_inference_mode=DateInferenceMode.DISABLED,
+        )
+        assert result == "nominal"
+
+
+class TestDateInferenceIntegration:
+    """Integration tests for date inference with chart.to_dict()."""
+
+    def test_strict_mode_chart_to_dict(self, reset_date_inference):
+        """Test strict mode through chart.to_dict() - no ambiguous formats."""
+        import altair as alt
+
+        df = pd.DataFrame({
+            'date_strict': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'date_ambiguous': ['01-02-2020', '03-04-2020', '05-06-2020'],
+            'value': [1, 2, 3],
+        })
+
+        # Default is strict mode
+        chart = alt.Chart(df).mark_point().encode(x='date_strict', y='value')
+        spec = chart.to_dict()
+        assert spec['encoding']['x']['type'] == 'temporal'
+
+        chart = alt.Chart(df).mark_point().encode(x='date_ambiguous', y='value')
+        spec = chart.to_dict()
+        assert spec['encoding']['x']['type'] == 'nominal'
+
+    def test_loose_mode_chart_to_dict(self, reset_date_inference):
+        """Test loose mode through chart.to_dict() using context manager."""
+        import altair as alt
+
+        df = pd.DataFrame({
+            'date_ambiguous': ['01-02-2020', '03-04-2020', '05-06-2020'],
+            'value': [1, 2, 3],
+        })
+
+        # Default strict mode
+        chart = alt.Chart(df).mark_point().encode(x='date_ambiguous', y='value')
+        spec = chart.to_dict()
+        assert spec['encoding']['x']['type'] == 'nominal'
+
+        # With loose mode context manager
+        with alt.enable_date_inference_loose():
+            chart = alt.Chart(df).mark_point().encode(x='date_ambiguous', y='value')
+            spec = chart.to_dict()
+            assert spec['encoding']['x']['type'] == 'temporal'
+
+        # After exiting context, should be back to strict
+        chart = alt.Chart(df).mark_point().encode(x='date_ambiguous', y='value')
+        spec = chart.to_dict()
+        assert spec['encoding']['x']['type'] == 'nominal'
+
+    def test_disabled_mode_chart_to_dict(self, reset_date_inference):
+        """Test disabled mode - no automatic date inference."""
+        import altair as alt
+
+        df = pd.DataFrame({
+            'date_strict': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'value': [1, 2, 3],
+        })
+
+        # Disabled mode should not auto-infer dates
+        with alt.disable_date_inference():
+            chart = alt.Chart(df).mark_point().encode(x='date_strict', y='value')
+            spec = chart.to_dict()
+            assert spec['encoding']['x']['type'] == 'nominal'
+
+        # After exiting, should be back to normal
+        chart = alt.Chart(df).mark_point().encode(x='date_strict', y='value')
+        spec = chart.to_dict()
+        assert spec['encoding']['x']['type'] == 'temporal'
+
+    def test_explicit_type_takes_precedence(self, reset_date_inference):
+        """Test that explicit :T type specification always works."""
+        import altair as alt
+
+        df = pd.DataFrame({
+            'date': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'value': [1, 2, 3],
+        })
+
+        # Explicit :T should work even in disabled mode
+        with alt.disable_date_inference():
+            chart = alt.Chart(df).mark_point().encode(x='date:T', y='value')
+            spec = chart.to_dict()
+            assert spec['encoding']['x']['type'] == 'temporal'
+
+        # Explicit :N should override auto-inference
+        chart = alt.Chart(df).mark_point().encode(x='date:N', y='value')
+        spec = chart.to_dict()
+        assert spec['encoding']['x']['type'] == 'nominal'
+
+    def test_spec_has_no_illegal_fields(self, reset_date_inference):
+        """Test that generated spec has no illegal fields like __inference_metadata__."""
+        import altair as alt
+
+        df = pd.DataFrame({
+            'date': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'value': [1, 2, 3],
+        })
+
+        chart = alt.Chart(df).mark_point().encode(x='date', y='value')
+        spec = chart.to_dict()
+
+        # Check for illegal dunder fields in encoding
+        for channel in spec.get('encoding', {}):
+            channel_spec = spec['encoding'][channel]
+            if isinstance(channel_spec, dict):
+                for key in channel_spec:
+                    assert not key.startswith('__'), \
+                        f"Found illegal dunder key '{key}' in spec"
+
+        # Spec should be JSON serializable
+        import json
+        json_str = json.dumps(spec)
+        assert '__inference_metadata__' not in json_str
+
+    def test_global_set_date_inference_mode(self, reset_date_inference):
+        """Test global set_date_inference_mode function."""
+        import altair as alt
+        from altair.utils.core import DateInferenceMode
+
+        df = pd.DataFrame({
+            'date_ambiguous': ['01-02-2020', '03-04-2020', '05-06-2020'],
+            'value': [1, 2, 3],
+        })
+
+        # Default strict mode
+        chart = alt.Chart(df).mark_point().encode(x='date_ambiguous', y='value')
+        spec = chart.to_dict()
+        assert spec['encoding']['x']['type'] == 'nominal'
+
+        # Set to loose globally with string
+        alt.set_date_inference_mode('loose')
+        chart = alt.Chart(df).mark_point().encode(x='date_ambiguous', y='value')
+        spec = chart.to_dict()
+        assert spec['encoding']['x']['type'] == 'temporal'
+
+        # Set to disabled with enum
+        alt.set_date_inference_mode(DateInferenceMode.DISABLED)
+        chart = alt.Chart(df).mark_point().encode(x='date_ambiguous', y='value')
+        spec = chart.to_dict()
+        assert spec['encoding']['x']['type'] == 'nominal'
+
+    def test_metadata_no_cross_contamination(self, reset_date_inference):
+        """Test that metadata from one chart doesn't leak into another."""
+        import altair as alt
+
+        df1 = pd.DataFrame({
+            'date1': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'value1': [1, 2, 3],
+        })
+
+        df2 = pd.DataFrame({
+            'date2': ['2021-01-01', '2021-01-02', '2021-01-03'],
+            'value2': [4, 5, 6],
+        })
+
+        # First chart's metadata should be isolated
+        with alt.capture_inference_metadata() as metadata1:
+            chart1 = alt.Chart(df1).mark_point().encode(x='date1', y='value1')
+            spec1 = chart1.to_dict()
+
+        assert 'date1' in metadata1
+        assert 'date2' not in metadata1
+        assert 'value1' in metadata1
+        assert 'value2' not in metadata1
+
+        # Second chart's metadata should be isolated
+        with alt.capture_inference_metadata() as metadata2:
+            chart2 = alt.Chart(df2).mark_point().encode(x='date2', y='value2')
+            spec2 = chart2.to_dict()
+
+        assert 'date2' in metadata2
+        assert 'date1' not in metadata2
+        assert 'value2' in metadata2
+        assert 'value1' not in metadata2
+
+    def test_capture_inference_metadata_content(self, reset_date_inference):
+        """Test that capture_inference_metadata captures correct information."""
+        import altair as alt
+        from altair.utils.core import TypeInferenceMetadata
+
+        df = pd.DataFrame({
+            'date': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'value': [1, 2, 3],
+        })
+
+        with alt.capture_inference_metadata() as metadata:
+            chart = alt.Chart(df).mark_point().encode(x='date', y='value')
+            spec = chart.to_dict()
+
+        # Check metadata structure
+        assert 'date' in metadata
+        assert 'value' in metadata
+
+        date_meta = metadata['date']
+        assert isinstance(date_meta, TypeInferenceMetadata)
+        assert date_meta.inferred_type == 'temporal'
+        assert date_meta.inference_mode == 'strict'
+        assert 'string_pattern_match' in date_meta.inference_source
+
+        value_meta = metadata['value']
+        assert isinstance(value_meta, TypeInferenceMetadata)
+        assert value_meta.inferred_type == 'quantitative'
+
+    def test_spec_contains_inference_metadata_in_usermeta(self, reset_date_inference):
+        """Test that spec contains inference metadata in usermeta when tracking is enabled."""
+        import altair as alt
+
+        df = pd.DataFrame({
+            'date_strict': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'value': [1, 2, 3],
+        })
+
+        with alt.capture_inference_metadata():
+            chart = alt.Chart(df).mark_point().encode(x='date_strict', y='value')
+            spec = chart.to_dict()
+
+        # Check usermeta exists
+        assert 'usermeta' in spec
+        assert '_altair_inference' in spec['usermeta']
+
+        # Check inference metadata structure
+        inference_meta = spec['usermeta']['_altair_inference']
+        assert 'date_strict' in inference_meta
+        assert 'value' in inference_meta
+
+        # Check date_strict metadata fields
+        date_meta = inference_meta['date_strict']
+        assert date_meta['inferred_type'] == 'temporal'
+        assert date_meta['inference_mode'] == 'strict'
+        assert 'string_pattern_match' in date_meta['inference_source']
+        assert 'matched_patterns' in date_meta
+        assert 'confidence_score' in date_meta
+        assert 'notes' in date_meta
+
+        # Check value metadata fields
+        value_meta = inference_meta['value']
+        assert value_meta['inferred_type'] == 'quantitative'
+        assert value_meta['inference_mode'] == 'strict'
+
+    def test_spec_no_inference_metadata_when_not_tracking(self, reset_date_inference):
+        """Test that spec does NOT contain _altair_inference when not in tracking context."""
+        import altair as alt
+
+        df = pd.DataFrame({
+            'date': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'value': [1, 2, 3],
+        })
+
+        chart = alt.Chart(df).mark_point().encode(x='date', y='value')
+        spec = chart.to_dict()
+
+        # Should NOT have _altair_inference in usermeta
+        if 'usermeta' in spec:
+            assert '_altair_inference' not in spec['usermeta'], \
+                "Spec should not contain _altair_inference when not tracking"
+
+        # Encoding should still work correctly
+        assert spec['encoding']['x']['type'] == 'temporal'
+        assert spec['encoding']['y']['type'] == 'quantitative'
+
+    def test_spec_usermeta_preserves_existing_usermeta(self, reset_date_inference):
+        """Test that existing usermeta is preserved when adding inference metadata."""
+        import altair as alt
+
+        df = pd.DataFrame({
+            'date': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'value': [1, 2, 3],
+        })
+
+        # Create chart with existing usermeta
+        chart = alt.Chart(df).mark_point().encode(x='date', y='value')
+        chart.usermeta = {'custom_key': 'custom_value', 'other': {'nested': 'data'}}
+
+        with alt.capture_inference_metadata():
+            spec = chart.to_dict()
+
+        # Check existing usermeta is preserved
+        assert 'usermeta' in spec
+        assert spec['usermeta']['custom_key'] == 'custom_value'
+        assert spec['usermeta']['other']['nested'] == 'data'
+
+        # Check inference metadata is added
+        assert '_altair_inference' in spec['usermeta']
+        assert 'date' in spec['usermeta']['_altair_inference']
+
+    def test_explicit_type_no_inference_metadata(self, reset_date_inference):
+        """Test that explicitly typed fields do NOT appear in inference metadata."""
+        import altair as alt
+
+        df = pd.DataFrame({
+            'date': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'value': [1, 2, 3],
+        })
+
+        # Explicitly specify types
+        with alt.capture_inference_metadata():
+            chart = alt.Chart(df).mark_point().encode(x='date:T', y='value:Q')
+            spec = chart.to_dict()
+
+        # No inference metadata should be collected since types are explicit
+        if 'usermeta' in spec and '_altair_inference' in spec['usermeta']:
+            inference_meta = spec['usermeta']['_altair_inference']
+            assert 'date' not in inference_meta, \
+                "Explicitly typed field should not be in inference metadata"
+            assert 'value' not in inference_meta, \
+                "Explicitly typed field should not be in inference metadata"
+
+    def test_nested_context_managers(self, reset_date_inference):
+        """Test that nested context managers work correctly."""
+        import altair as alt
+
+        df = pd.DataFrame({
+            'date_strict': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'date_ambiguous': ['01-02-2020', '03-04-2020', '05-06-2020'],
+            'value': [1, 2, 3],
+        })
+
+        # Outer: strict, Inner: loose
+        with alt.enable_date_inference_strict():
+            with alt.enable_date_inference_loose():
+                chart = alt.Chart(df).mark_point().encode(x='date_ambiguous', y='value')
+                spec = chart.to_dict()
+                assert spec['encoding']['x']['type'] == 'temporal'
+
+            # Back to strict after exiting inner
+            chart = alt.Chart(df).mark_point().encode(x='date_ambiguous', y='value')
+            spec = chart.to_dict()
+            assert spec['encoding']['x']['type'] == 'nominal'
+
+    @skip_requires_polars
+    def test_polars_dataframe_integration(self, reset_date_inference):
+        """Test date inference with polars DataFrame (narwhals backend)."""
+        import altair as alt
+        import polars as pl
+
+        df = pl.DataFrame({
+            'date_strict': ['2020-01-01', '2020-01-02', '2020-01-03'],
+            'date_ambiguous': ['01-02-2020', '03-04-2020', '05-06-2020'],
+            'value': [1, 2, 3],
+        })
+
+        # Strict mode
+        chart = alt.Chart(df).mark_point().encode(x='date_strict', y='value')
+        spec = chart.to_dict()
+        assert spec['encoding']['x']['type'] == 'temporal'
+
+        chart = alt.Chart(df).mark_point().encode(x='date_ambiguous', y='value')
+        spec = chart.to_dict()
+        assert spec['encoding']['x']['type'] == 'nominal'
+
+        # Loose mode
+        with alt.enable_date_inference_loose():
+            chart = alt.Chart(df).mark_point().encode(x='date_ambiguous', y='value')
+            spec = chart.to_dict()
+            assert spec['encoding']['x']['type'] == 'temporal'
+
+        # Disabled mode
+        with alt.disable_date_inference():
+            chart = alt.Chart(df).mark_point().encode(x='date_strict', y='value')
+            spec = chart.to_dict()
+            assert spec['encoding']['x']['type'] == 'nominal'
+
+
+class TestDateInferenceMetadata:
+    """Tests for TypeInferenceMetadata class."""
+
+    def test_metadata_to_dict(self):
+        """Test TypeInferenceMetadata.to_dict() method."""
+        from altair.utils.core import TypeInferenceMetadata
+
+        meta = TypeInferenceMetadata(
+            inferred_type='temporal',
+            inference_mode='strict',
+            inference_source='string_pattern_match_and_pandas_parse',
+            matched_patterns=['YYYY-MM-DD or similar'],
+            confidence_score=0.9,
+            notes='Test metadata',
+        )
+
+        meta_dict = meta.to_dict()
+        assert meta_dict['inferred_type'] == 'temporal'
+        assert meta_dict['inference_mode'] == 'strict'
+        assert meta_dict['inference_source'] == 'string_pattern_match_and_pandas_parse'
+        assert 'YYYY-MM-DD' in meta_dict['matched_patterns'][0]
+        assert meta_dict['confidence_score'] == 0.9
+        assert meta_dict['notes'] == 'Test metadata'
+
+    def test_metadata_default_values(self):
+        """Test TypeInferenceMetadata default values."""
+        from altair.utils.core import TypeInferenceMetadata
+
+        meta = TypeInferenceMetadata(
+            inferred_type='nominal',
+            inference_mode='strict',
+            inference_source='fallback',
+        )
+
+        meta_dict = meta.to_dict()
+        assert meta_dict['inferred_type'] == 'nominal'
+        assert meta_dict['matched_patterns'] == []
+        assert meta_dict['confidence_score'] is None
+        assert meta_dict['notes'] is None

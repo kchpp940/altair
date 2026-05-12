@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextvars
+import dataclasses
+import enum
 import itertools
 import json
 import re
@@ -225,9 +228,325 @@ SHORTHAND_KEYS: frozenset[Literal["field", "aggregate", "type", "timeUnit"]] = (
 )
 
 
+class DateInferenceMode(enum.Enum):
+    """
+    Date inference mode for string date fields.
+    
+    - DISABLED: Never infer dates from string fields. All string fields will be nominal.
+    - STRICT: Only infer dates when all values match well-defined unambiguous formats.
+      This is the most conservative approach to avoid false positives.
+    - LOOSE: Infer dates more liberally, accepting more formats including some that
+      could be ambiguous. This increases the risk of false positives.
+    """
+    
+    DISABLED = "disabled"
+    STRICT = "strict"
+    LOOSE = "loose"
+
+
+DEFAULT_DATE_INFERENCE_MODE = DateInferenceMode.STRICT
+DATE_INFERENCE_MODE_DISABLED = DateInferenceMode.DISABLED
+DATE_INFERENCE_MODE_STRICT = DateInferenceMode.STRICT
+DATE_INFERENCE_MODE_LOOSE = DateInferenceMode.LOOSE
+
+
+class _DataInferenceConfigStack:
+    """
+    Stack-based manager for date inference mode configuration.
+    
+    Uses a list as a stack to support context-manager-based overrides.
+    Global default is at index 0; context managers push/pop additional entries.
+    Only the date_inference_mode is stored globally; metadata_store is
+    always per-call and passed through context.
+    """
+    
+    def __init__(self) -> None:
+        self._mode_stack: list[DateInferenceMode] = [DEFAULT_DATE_INFERENCE_MODE]
+    
+    def get_active_mode(self) -> DateInferenceMode:
+        """Get the currently active date inference mode (top of stack)."""
+        return self._mode_stack[-1]
+    
+    def set_default(self, mode: DateInferenceMode) -> None:
+        """Set the global default date inference mode (bottom of stack)."""
+        self._mode_stack[0] = mode
+    
+    def reset_default(self) -> None:
+        """Reset the global default to STRICT mode."""
+        self._mode_stack[0] = DEFAULT_DATE_INFERENCE_MODE
+    
+    def push(self, mode: DateInferenceMode) -> None:
+        """Push a new mode onto the stack (for context managers)."""
+        self._mode_stack.append(mode)
+    
+    def pop(self) -> DateInferenceMode:
+        """Pop the top mode from the stack (for context managers)."""
+        if len(self._mode_stack) <= 1:
+            raise RuntimeError("Cannot pop the default mode from the stack")
+        return self._mode_stack.pop()
+
+
+_date_inference_stack = _DataInferenceConfigStack()
+
+_inference_metadata_store_var: contextvars.ContextVar[
+    dict[str, TypeInferenceMetadata] | None
+] = contextvars.ContextVar("inference_metadata_store", default=None)
+
+
+def get_active_date_inference_mode(
+    context: dict[str, Any] | None = None,
+) -> DateInferenceMode:
+    """
+    Get the active date inference mode.
+    
+    Respects context overrides if provided; otherwise returns the global mode.
+    
+    Parameters
+    ----------
+    context : dict, optional
+        A context dictionary that may contain 'date_inference_mode' key.
+    
+    Returns
+    -------
+    DateInferenceMode
+        The active date inference mode.
+    """
+    if context is not None:
+        explicit = context.get("date_inference_mode")
+        if explicit is not None:
+            if isinstance(explicit, str):
+                return DateInferenceMode(explicit)
+            return explicit
+    return _date_inference_stack.get_active_mode()
+
+
+def get_active_metadata_store(
+    context: dict[str, Any] | None = None,
+) -> dict[str, TypeInferenceMetadata] | None:
+    """
+    Get the active metadata store.
+    
+    Checks in this order:
+    1. Explicit 'inference_metadata_store' in context dict
+    2. ContextVar set by capture_inference_metadata()
+    3. None (no metadata collection)
+    
+    Parameters
+    ----------
+    context : dict, optional
+        A context dictionary that may contain 'inference_metadata_store' key.
+    
+    Returns
+    -------
+    dict[str, TypeInferenceMetadata] | None
+        The metadata store if available, otherwise None.
+    """
+    if context is not None:
+        explicit = context.get("inference_metadata_store")
+        if explicit is not None:
+            return explicit
+    return _inference_metadata_store_var.get()
+
+
+def set_date_inference_mode(mode: DateInferenceMode | str) -> None:
+    """
+    Set the global default date inference mode.
+    
+    Parameters
+    ----------
+    mode : DateInferenceMode or str
+        One of: 'disabled', 'strict', 'loose', or the corresponding enum value.
+    
+    Examples
+    --------
+    >>> import altair as alt
+    >>> alt.set_date_inference_mode('loose')
+    >>> alt.set_date_inference_mode(alt.DateInferenceMode.DISABLED)
+    """
+    if isinstance(mode, str):
+        mode = DateInferenceMode(mode)
+    _date_inference_stack.set_default(mode)
+
+
+def reset_date_inference_mode() -> None:
+    """
+    Reset the global date inference mode to the default (STRICT).
+    """
+    _date_inference_stack.reset_default()
+
+
+def enable_date_inference_strict():
+    """
+    Context manager to enable strict date inference mode.
+    
+    In this mode, only unambiguous date formats (e.g., YYYY-MM-DD) are
+    recognized. This is the default behavior.
+    
+    Yields
+    ------
+    DateInferenceMode
+        The active mode (STRICT).
+    
+    Examples
+    --------
+    >>> import altair as alt
+    >>> with alt.enable_date_inference_strict():
+    ...     # Charts created here use strict mode
+    ...     pass
+    """
+    from contextlib import contextmanager
+    
+    @contextmanager
+    def _context():
+        _date_inference_stack.push(DateInferenceMode.STRICT)
+        try:
+            yield DateInferenceMode.STRICT
+        finally:
+            _date_inference_stack.pop()
+    
+    return _context()
+
+
+def enable_date_inference_loose():
+    """
+    Context manager to enable loose date inference mode.
+    
+    In this mode, additional potentially ambiguous formats are recognized,
+    including DD-MM-YYYY, DD.MM.YYYY, and YYYYMMDD. This increases the risk
+    of false positives (e.g., mistaking version numbers or IDs for dates).
+    
+    Yields
+    ------
+    DateInferenceMode
+        The active mode (LOOSE).
+    
+    Examples
+    --------
+    >>> import altair as alt
+    >>> with alt.enable_date_inference_loose():
+    ...     # Charts created here use loose mode
+    ...     pass
+    """
+    from contextlib import contextmanager
+    
+    @contextmanager
+    def _context():
+        _date_inference_stack.push(DateInferenceMode.LOOSE)
+        try:
+            yield DateInferenceMode.LOOSE
+        finally:
+            _date_inference_stack.pop()
+    
+    return _context()
+
+
+def disable_date_inference():
+    """
+    Context manager to disable automatic date inference.
+    
+    In this mode, no string fields are automatically inferred as temporal.
+    Users must explicitly specify the type as 'temporal' or ':T'.
+    
+    Yields
+    ------
+    DateInferenceMode
+        The active mode (DISABLED).
+    
+    Examples
+    --------
+    >>> import altair as alt
+    >>> with alt.disable_date_inference():
+    ...     # Charts created here never auto-infer dates
+    ...     pass
+    """
+    from contextlib import contextmanager
+    
+    @contextmanager
+    def _context():
+        _date_inference_stack.push(DateInferenceMode.DISABLED)
+        try:
+            yield DateInferenceMode.DISABLED
+        finally:
+            _date_inference_stack.pop()
+    
+    return _context()
+
+
+def capture_inference_metadata():
+    """
+    Context manager to capture type inference metadata for the enclosed scope.
+    
+    This context manager creates a fresh metadata store for each use,
+    ensuring no cross-contamination between calls. Uses contextvars to
+    safely work with both synchronous and async code.
+    
+    Yields
+    ------
+    dict[str, TypeInferenceMetadata]
+        A reference to the metadata store that will be populated during
+        to_dict() calls within this context.
+    
+    Examples
+    --------
+    >>> import altair as alt
+    >>> import pandas as pd
+    >>> df = pd.DataFrame({'date': ['2020-01-01', '2020-01-02'], 'val': [1, 2]})
+    >>> chart = alt.Chart(df).mark_point().encode(x='date', y='val')
+    >>> with alt.capture_inference_metadata() as metadata:
+    ...     spec = chart.to_dict()
+    >>> print(metadata.keys())  # ['date', 'val']
+    >>> print(metadata['date'].inferred_type)  # 'temporal'
+    
+    Notes
+    -----
+    Metadata is only captured for fields where type inference actually
+    occurs (i.e., when the user doesn't explicitly specify the type).
+    Multiple nested calls each get their own isolated metadata store.
+    """
+    from contextlib import contextmanager
+    
+    @contextmanager
+    def _context():
+        metadata_store: dict[str, TypeInferenceMetadata] = {}
+        token = _inference_metadata_store_var.set(metadata_store)
+        try:
+            yield metadata_store
+        finally:
+            _inference_metadata_store_var.reset(token)
+    
+    return _context()
+
+
+@dataclasses.dataclass
+class TypeInferenceMetadata:
+    """
+    Metadata tracking the source and reasoning behind type inference.
+    
+    This information can be preserved in generated specs for debugging and
+    traceability purposes.
+    """
+    
+    inferred_type: str
+    inference_mode: str
+    inference_source: str
+    matched_patterns: list[str] = dataclasses.field(default_factory=list)
+    confidence_score: float | None = None
+    notes: str | None = None
+    
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "inferred_type": self.inferred_type,
+            "inference_mode": self.inference_mode,
+            "inference_source": self.inference_source,
+            "matched_patterns": self.matched_patterns,
+            "confidence_score": self.confidence_score,
+            "notes": self.notes,
+        }
+
+
 def _has_explicit_date_structure(value: Any) -> bool:
     """
-    Check if a string value has an explicit date structure.
+    Check if a string value has an explicit date structure (strict mode).
     
     Returns True only for formats that are clearly intended as dates,
     not for ambiguous formats that could be IDs, version numbers, etc.
@@ -242,8 +561,6 @@ def _has_explicit_date_structure(value: Any) -> bool:
     - Ambiguous formats like DD-MM-YYYY vs MM-DD-YYYY
     - Locale-dependent formats like DD.MM.YYYY
     """
-    import re
-
     if not isinstance(value, str):
         return False
 
@@ -264,41 +581,143 @@ def _has_explicit_date_structure(value: Any) -> bool:
     return False
 
 
-def _is_date_like(data: Any) -> bool:
+def _has_loose_date_structure(value: Any) -> bool:
     """
-    Check if data contains date-like values using conservative heuristics.
+    Check if a string value has a date-like structure (loose mode).
     
-    This function uses a very conservative approach to avoid false positives.
-    It returns True only when:
-    1. All non-null, non-empty string values can be parsed as dates
-    2. At least one value is a valid date (not just NaT)
-    3. ALL non-null, non-empty values have explicit date structure
+    This is more permissive than _has_explicit_date_structure and accepts
+    additional formats that could be ambiguous in some contexts.
     
-    This prevents misclassifying IDs, version numbers, or other numeric strings.
+    In addition to strict mode patterns, this includes:
+    - DD-MM-YYYY / DD/MM/YYYY / DD.MM.YYYY (day-first with 4-digit year)
+    - 8-digit numbers that could be YYYYMMDD
+    - ISO-like formats with spaces instead of T
+    """
+    if not isinstance(value, str):
+        return False
+
+    value = value.strip()
+    if not value:
+        return False
+
+    if _has_explicit_date_structure(value):
+        return True
+
+    loose_patterns = [
+        r'^\d{1,2}[-/.]\d{1,2}[-/.]\d{4}(?:[ T].*)?$',
+        r'^\d{8}$',
+    ]
+
+    for pattern in loose_patterns:
+        if re.match(pattern, value, re.IGNORECASE):
+            return True
+
+    return False
+
+
+def _is_date_like(
+    data: Any,
+    mode: DateInferenceMode = DEFAULT_DATE_INFERENCE_MODE,
+) -> tuple[bool, TypeInferenceMetadata | None]:
+    """
+    Check if data contains date-like values using configurable heuristics.
+    
+    Parameters
+    ----------
+    data : Any
+        The data to check for date-like values.
+    mode : DateInferenceMode
+        The inference mode to use:
+        - DISABLED: Always returns False
+        - STRICT: Only match unambiguous formats (default)
+        - LOOSE: Match additional potentially ambiguous formats
+    
+    Returns
+    -------
+    tuple[bool, TypeInferenceMetadata | None]
+        A tuple of (is_date_like, metadata). Metadata contains traceable
+        information about the inference decision.
     """
     import pandas as pd
 
+    if mode == DateInferenceMode.DISABLED:
+        return False, TypeInferenceMetadata(
+            inferred_type="nominal",
+            inference_mode=mode.value,
+            inference_source="date_inference_disabled",
+            notes="Automatic date inference is disabled",
+        )
+
     non_null = [x for x in data if pd.notna(x)]
     if not non_null:
-        return False
+        return False, None
 
     non_empty = [x for x in non_null if x != ""]
     if not non_empty:
-        return False
+        return False, None
 
-    if not all(_has_explicit_date_structure(v) for v in non_empty):
-        return False
+    structure_check = (
+        _has_loose_date_structure
+        if mode == DateInferenceMode.LOOSE
+        else _has_explicit_date_structure
+    )
+
+    matched_patterns: list[str] = []
+    for v in non_empty:
+        if structure_check(v):
+            if _has_explicit_date_structure(v):
+                if v.strip().startswith(("20", "19")) and len(v) >= 4:
+                    matched_patterns.append("YYYY-MM-DD or similar")
+                elif "T" in v or "t" in v:
+                    matched_patterns.append("ISO 8601 with T separator")
+                else:
+                    matched_patterns.append("Month name with year")
+            elif mode == DateInferenceMode.LOOSE:
+                matched_patterns.append("Loose format (DD-MM-YYYY or YYYYMMDD)")
+
+    if not all(structure_check(v) for v in non_empty):
+        return False, TypeInferenceMetadata(
+            inferred_type="nominal",
+            inference_mode=mode.value,
+            inference_source="structure_check_failed",
+            notes="Not all values have date-like structure",
+        )
 
     try:
         parsed = pd.to_datetime(non_null, errors="raise")
-        return not pd.isna(parsed).all()
+        if pd.isna(parsed).all():
+            return False, TypeInferenceMetadata(
+                inferred_type="nominal",
+                inference_mode=mode.value,
+                inference_source="all_parsed_as_nat",
+                notes="All values parsed as NaT",
+            )
+        return True, TypeInferenceMetadata(
+            inferred_type="temporal",
+            inference_mode=mode.value,
+            inference_source="string_pattern_match_and_pandas_parse",
+            matched_patterns=list(set(matched_patterns)),
+            confidence_score=0.9 if mode == DateInferenceMode.STRICT else 0.7,
+        )
     except (ValueError, TypeError):
-        return False
+        return False, TypeInferenceMetadata(
+            inferred_type="nominal",
+            inference_mode=mode.value,
+            inference_source="pandas_parse_failed",
+            notes="Pandas failed to parse values as dates",
+        )
 
 
 def infer_vegalite_type_for_pandas(
     data: Any,
-) -> InferredVegaLiteType | tuple[InferredVegaLiteType, list[Any]]:
+    date_inference_mode: DateInferenceMode = DEFAULT_DATE_INFERENCE_MODE,
+    return_metadata: bool = False,
+) -> (
+    InferredVegaLiteType
+    | tuple[InferredVegaLiteType, list[Any]]
+    | tuple[InferredVegaLiteType, list[Any], TypeInferenceMetadata]
+    | tuple[InferredVegaLiteType, TypeInferenceMetadata]
+):
     """
     From an array-like input, infer the correct vega typecode.
 
@@ -307,10 +726,26 @@ def infer_vegalite_type_for_pandas(
     Parameters
     ----------
     data: Any
+    date_inference_mode: DateInferenceMode
+        The mode to use when inferring dates from string values.
+        Default is STRICT (conservative, no false positives).
+    return_metadata: bool
+        If True, returns a tuple including TypeInferenceMetadata.
+        Default is False for backward compatibility.
+    
+    Returns
+    -------
+    InferredVegaLiteType | tuple[...]
+        Returns either just the inferred type, or a tuple that may include:
+        - For ordinal types: (type, categories)
+        - With metadata: (type, [categories], metadata)
+        Metadata contains traceable information about how the type was inferred.
     """
     from pandas.api.types import infer_dtype
 
     typ = infer_dtype(data, skipna=False)
+    metadata: TypeInferenceMetadata | None = None
+    result: InferredVegaLiteType | tuple[InferredVegaLiteType, list[Any]]
 
     if typ in {
         "floating",
@@ -320,13 +755,38 @@ def infer_vegalite_type_for_pandas(
         "complex",
         "integer-na",
     }:
-        return "quantitative"
+        result = "quantitative"
+        metadata = TypeInferenceMetadata(
+            inferred_type="quantitative",
+            inference_mode=date_inference_mode.value,
+            inference_source="pandas_dtype_numeric",
+            notes=f"Inferred from pandas dtype: {typ}",
+        )
     elif typ == "categorical" and hasattr(data, "cat") and data.cat.ordered:
-        return ("ordinal", data.cat.categories.tolist())
+        result = ("ordinal", data.cat.categories.tolist())
+        metadata = TypeInferenceMetadata(
+            inferred_type="ordinal",
+            inference_mode=date_inference_mode.value,
+            inference_source="pandas_categorical_ordered",
+            notes="Inferred from ordered categorical pandas dtype",
+        )
     elif typ in {"string", "bytes", "categorical", "boolean", "mixed", "unicode"}:
-        if typ in {"string", "mixed", "unicode"} and _is_date_like(data):
-            return "temporal"
-        return "nominal"
+        if typ in {"string", "mixed", "unicode"}:
+            is_date, date_metadata = _is_date_like(data, mode=date_inference_mode)
+            if is_date:
+                result = "temporal"
+                metadata = date_metadata
+            else:
+                result = "nominal"
+                metadata = date_metadata
+        else:
+            result = "nominal"
+            metadata = TypeInferenceMetadata(
+                inferred_type="nominal",
+                inference_mode=date_inference_mode.value,
+                inference_source=f"pandas_dtype_{typ}",
+                notes=f"Inferred from pandas dtype: {typ}",
+            )
     elif typ in {
         "datetime",
         "datetime64",
@@ -336,14 +796,34 @@ def infer_vegalite_type_for_pandas(
         "time",
         "period",
     }:
-        return "temporal"
+        result = "temporal"
+        metadata = TypeInferenceMetadata(
+            inferred_type="temporal",
+            inference_mode=date_inference_mode.value,
+            inference_source="pandas_dtype_temporal",
+            notes=f"Inferred from native pandas datetime-like dtype: {typ}",
+        )
     else:
         warnings.warn(
             f"I don't know how to infer vegalite type from '{typ}'.  "
             "Defaulting to nominal.",
             stacklevel=1,
         )
-        return "nominal"
+        result = "nominal"
+        metadata = TypeInferenceMetadata(
+            inferred_type="nominal",
+            inference_mode=date_inference_mode.value,
+            inference_source="fallback",
+            notes=f"Unknown pandas dtype '{typ}', defaulting to nominal",
+        )
+    
+    if return_metadata and metadata is not None:
+        if isinstance(result, tuple):
+            return result[0], result[1], metadata
+        else:
+            return result, metadata
+    else:
+        return result
 
 
 def merge_props_geom(feat: dict[str, Any]) -> dict[str, Any]:
@@ -604,6 +1084,7 @@ def parse_shorthand(  # noqa: C901
     parse_window_ops: bool = False,
     parse_timeunits: bool = True,
     parse_types: bool = True,
+    context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     General tool to parse shorthand values.
@@ -633,6 +1114,10 @@ def parse_shorthand(  # noqa: C901
         If True (default), then parse timeUnits from within the shorthand
     parse_types : boolean
         If True (default), then parse typecodes within the shorthand
+    context : dict, optional
+        A context dictionary that may contain:
+        - 'date_inference_mode': DateInferenceMode or str
+        - 'inference_metadata_store': dict to collect inference metadata
 
     Returns
     -------
@@ -753,17 +1238,46 @@ def parse_shorthand(  # noqa: C901
         data_nw = nw.from_native(data, eager_or_interchange_only=True)
         schema = data_nw.schema
         if unescaped_field in schema:
+            mode = get_active_date_inference_mode(context)
+            active_store = get_active_metadata_store(context)
             column = data_nw[unescaped_field]
             if schema[unescaped_field] in {
                 nw.Object,
                 nw.Unknown,
             } and is_pandas_dataframe(data_nw.to_native()):
-                attrs["type"] = infer_vegalite_type_for_pandas(column.to_native())
+                inference_result = infer_vegalite_type_for_pandas(
+                    column.to_native(), date_inference_mode=mode, return_metadata=True
+                )
             else:
-                attrs["type"] = infer_vegalite_type_for_narwhals(column)
-            if isinstance(attrs["type"], tuple):
-                attrs["sort"] = attrs["type"][1]
-                attrs["type"] = attrs["type"][0]
+                inference_result = infer_vegalite_type_for_narwhals(
+                    column, date_inference_mode=mode, return_metadata=True
+                )
+            
+            type_result: str = ""
+            metadata: TypeInferenceMetadata | None = None
+            
+            if isinstance(inference_result, tuple):
+                if len(inference_result) == 3:
+                    type_result, sort_val, metadata = inference_result
+                    attrs["sort"] = sort_val
+                elif len(inference_result) == 2:
+                    first, second = inference_result
+                    if isinstance(second, TypeInferenceMetadata):
+                        type_result = first
+                        metadata = second
+                    elif isinstance(second, list):
+                        type_result = first
+                        attrs["sort"] = second
+                    else:
+                        type_result = first
+                else:
+                    type_result = inference_result
+            else:
+                type_result = inference_result
+            
+            attrs["type"] = type_result
+            if metadata is not None and active_store is not None:
+                active_store[unescaped_field] = metadata
 
     # If an unescaped colon is still present, it's often due to an incorrect data type specification
     # but could also be due to using a column name with ":" in it.
@@ -784,61 +1298,182 @@ def parse_shorthand(  # noqa: C901
     return attrs
 
 
-def _is_date_like_narwhals(column: nw.Series) -> bool:
+def _is_date_like_narwhals(
+    column: nw.Series,
+    mode: DateInferenceMode = DEFAULT_DATE_INFERENCE_MODE,
+) -> tuple[bool, TypeInferenceMetadata | None]:
     """
-    Check if a narwhals column contains date-like values using conservative heuristics.
+    Check if a narwhals column contains date-like values using configurable heuristics.
     
-    This function uses a very conservative approach to avoid false positives.
-    It returns True only when:
-    1. All non-null, non-empty string values can be parsed as dates
-    2. At least one value is a valid date (not just NaT)
-    3. ALL non-null, non-empty values have explicit date structure
+    Parameters
+    ----------
+    column : nw.Series
+        The narwhals series to check.
+    mode : DateInferenceMode
+        The inference mode to use (DISABLED, STRICT, or LOOSE).
     
-    This prevents misclassifying IDs, version numbers, or other numeric strings.
+    Returns
+    -------
+    tuple[bool, TypeInferenceMetadata | None]
+        A tuple of (is_date_like, metadata).
     """
     import pandas as pd
 
+    if mode == DateInferenceMode.DISABLED:
+        return False, TypeInferenceMetadata(
+            inferred_type="nominal",
+            inference_mode=mode.value,
+            inference_source="date_inference_disabled",
+            notes="Automatic date inference is disabled",
+        )
+
     non_null = column.drop_nulls()
     if non_null.is_empty():
-        return False
+        return False, None
 
     non_null_list = non_null.to_list()
     non_empty = [x for x in non_null_list if x != ""]
     if not non_empty:
-        return False
+        return False, None
 
-    if not all(_has_explicit_date_structure(v) for v in non_empty):
-        return False
+    structure_check = (
+        _has_loose_date_structure
+        if mode == DateInferenceMode.LOOSE
+        else _has_explicit_date_structure
+    )
+
+    matched_patterns: list[str] = []
+    for v in non_empty:
+        if structure_check(v):
+            if _has_explicit_date_structure(v):
+                if str(v).strip().startswith(("20", "19")) and len(str(v)) >= 4:
+                    matched_patterns.append("YYYY-MM-DD or similar")
+                elif "T" in str(v) or "t" in str(v):
+                    matched_patterns.append("ISO 8601 with T separator")
+                else:
+                    matched_patterns.append("Month name with year")
+            elif mode == DateInferenceMode.LOOSE:
+                matched_patterns.append("Loose format (DD-MM-YYYY or YYYYMMDD)")
+
+    if not all(structure_check(v) for v in non_empty):
+        return False, TypeInferenceMetadata(
+            inferred_type="nominal",
+            inference_mode=mode.value,
+            inference_source="structure_check_failed",
+            notes="Not all values have date-like structure",
+        )
 
     try:
         parsed = pd.to_datetime(non_null_list, errors="raise")
-        return not pd.isna(parsed).all()
+        if pd.isna(parsed).all():
+            return False, TypeInferenceMetadata(
+                inferred_type="nominal",
+                inference_mode=mode.value,
+                inference_source="all_parsed_as_nat",
+                notes="All values parsed as NaT",
+            )
+        return True, TypeInferenceMetadata(
+            inferred_type="temporal",
+            inference_mode=mode.value,
+            inference_source="string_pattern_match_and_pandas_parse",
+            matched_patterns=list(set(matched_patterns)),
+            confidence_score=0.9 if mode == DateInferenceMode.STRICT else 0.7,
+        )
     except (ValueError, TypeError):
-        return False
+        return False, TypeInferenceMetadata(
+            inferred_type="nominal",
+            inference_mode=mode.value,
+            inference_source="pandas_parse_failed",
+            notes="Pandas failed to parse values as dates",
+        )
 
 
 def infer_vegalite_type_for_narwhals(
     column: nw.Series,
-) -> InferredVegaLiteType | tuple[InferredVegaLiteType, list]:
+    date_inference_mode: DateInferenceMode = DEFAULT_DATE_INFERENCE_MODE,
+    return_metadata: bool = False,
+) -> (
+    InferredVegaLiteType
+    | tuple[InferredVegaLiteType, list]
+    | tuple[InferredVegaLiteType, list, TypeInferenceMetadata]
+    | tuple[InferredVegaLiteType, TypeInferenceMetadata]
+):
+    """
+    Infer Vega-Lite type for a narwhals column.
+    
+    Parameters
+    ----------
+    column : nw.Series
+        The narwhals series to infer type from.
+    date_inference_mode : DateInferenceMode
+        The mode to use for inferring dates from string values.
+    return_metadata: bool
+        If True, returns a tuple including TypeInferenceMetadata.
+        Default is False for backward compatibility.
+    """
     dtype = column.dtype
+    metadata: TypeInferenceMetadata | None = None
+    result: InferredVegaLiteType | tuple[InferredVegaLiteType, list]
+
     if (
         nw.is_ordered_categorical(column)
         and not (categories := column.cat.get_categories()).is_empty()
     ):
-        return "ordinal", categories.to_list()
-    if dtype == nw.String:
-        if _is_date_like_narwhals(column):
-            return "temporal"
-        return "nominal"
-    if dtype == nw.Categorical or dtype == nw.Boolean:
-        return "nominal"
+        result = ("ordinal", categories.to_list())
+        metadata = TypeInferenceMetadata(
+            inferred_type="ordinal",
+            inference_mode=date_inference_mode.value,
+            inference_source="narwhals_ordered_categorical",
+            notes="Inferred from ordered categorical narwhals dtype",
+        )
+
+    elif dtype == nw.String:
+        is_date, date_metadata = _is_date_like_narwhals(column, mode=date_inference_mode)
+        if is_date:
+            result = "temporal"
+            metadata = date_metadata
+        else:
+            result = "nominal"
+            metadata = date_metadata
+
+    elif dtype == nw.Categorical or dtype == nw.Boolean:
+        result = "nominal"
+        metadata = TypeInferenceMetadata(
+            inferred_type="nominal",
+            inference_mode=date_inference_mode.value,
+            inference_source=f"narwhals_dtype_{dtype.name.lower()}",
+            notes=f"Inferred from narwhals {dtype.name} dtype",
+        )
+
     elif dtype.is_numeric():
-        return "quantitative"
-    elif dtype == nw.Datetime or dtype == nw.Date:  # noqa: PLR1714
-        return "temporal"
+        result = "quantitative"
+        metadata = TypeInferenceMetadata(
+            inferred_type="quantitative",
+            inference_mode=date_inference_mode.value,
+            inference_source="narwhals_dtype_numeric",
+            notes=f"Inferred from narwhals numeric dtype: {dtype}",
+        )
+
+    elif dtype == nw.Datetime or dtype == nw.Date:
+        result = "temporal"
+        metadata = TypeInferenceMetadata(
+            inferred_type="temporal",
+            inference_mode=date_inference_mode.value,
+            inference_source="narwhals_dtype_temporal",
+            notes=f"Inferred from native narwhals temporal dtype: {dtype}",
+        )
+
     else:
         msg = f"Unexpected DtypeKind: {dtype}"
         raise ValueError(msg)
+    
+    if return_metadata and metadata is not None:
+        if isinstance(result, tuple):
+            return result[0], result[1], metadata
+        else:
+            return result, metadata
+    else:
+        return result
 
 
 def _wrap_and_copy_doc(tp: Callable[..., Any], cb: Callable[..., Any]) -> None:
