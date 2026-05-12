@@ -4366,7 +4366,7 @@ class RepeatChart(TopLevelMixin, core.TopLevelRepeatSpec):
             raise TypeError(msg)
         _check_if_valid_subspec(spec, "RepeatChart")
         _spec_as_list = [spec]
-        params, _spec_as_list = _combine_subchart_params(params, _spec_as_list)
+        params, _spec_as_list, warnings_list = _combine_subchart_params(params, _spec_as_list)
         spec = _spec_as_list[0]
         if isinstance(spec, (Chart, LayerChart)):
             if utils.is_undefined(repeat):
@@ -4396,6 +4396,7 @@ class RepeatChart(TopLevelMixin, core.TopLevelRepeatSpec):
             usermeta=usermeta,
             **kwds,
         )
+        _issue_param_warnings_once(self, warnings_list)
 
     def transformed_data(
         self, row_limit: int | None = None, exclude: Iterable[str] | None = None
@@ -4503,13 +4504,14 @@ class ConcatChart(TopLevelMixin, core.TopLevelConcatSpec):
         self.params: Optional[Sequence[_Parameter]]
         self.data: Optional[ChartDataType]
         self.data, self.concat = _combine_subchart_data(self.data, self.concat)
-        self.params, self.concat = _combine_subchart_params(self.params, self.concat)
+        self.params, self.concat, warnings_list = _combine_subchart_params(self.params, self.concat)
+        _issue_param_warnings_once(self, warnings_list)
 
     def __ior__(self, other: ChartType) -> Self:
         _check_if_valid_subspec(other, "ConcatChart")
         self.concat.append(other)
         self.data, self.concat = _combine_subchart_data(self.data, self.concat)
-        self.params, self.concat = _combine_subchart_params(self.params, self.concat)
+        self.params, self.concat, _ = _combine_subchart_params(self.params, self.concat)
         return self
 
     def __or__(self, other: ChartType) -> Self:
@@ -4607,13 +4609,14 @@ class HConcatChart(TopLevelMixin, core.TopLevelHConcatSpec):
         self.params: Optional[Sequence[_Parameter]]
         self.data: Optional[ChartDataType]
         self.data, self.hconcat = _combine_subchart_data(self.data, self.hconcat)
-        self.params, self.hconcat = _combine_subchart_params(self.params, self.hconcat)
+        self.params, self.hconcat, warnings_list = _combine_subchart_params(self.params, self.hconcat)
+        _issue_param_warnings_once(self, warnings_list)
 
     def __ior__(self, other: ChartType) -> Self:
         _check_if_valid_subspec(other, "HConcatChart")
         self.hconcat.append(other)
         self.data, self.hconcat = _combine_subchart_data(self.data, self.hconcat)
-        self.params, self.hconcat = _combine_subchart_params(self.params, self.hconcat)
+        self.params, self.hconcat, _ = _combine_subchart_params(self.params, self.hconcat)
         return self
 
     def __or__(self, other: ChartType) -> Self:
@@ -4711,13 +4714,14 @@ class VConcatChart(TopLevelMixin, core.TopLevelVConcatSpec):
         self.params: Optional[Sequence[_Parameter]]
         self.data: Optional[ChartDataType]
         self.data, self.vconcat = _combine_subchart_data(self.data, self.vconcat)
-        self.params, self.vconcat = _combine_subchart_params(self.params, self.vconcat)
+        self.params, self.vconcat, warnings_list = _combine_subchart_params(self.params, self.vconcat)
+        _issue_param_warnings_once(self, warnings_list)
 
     def __iand__(self, other: ChartType) -> Self:
         _check_if_valid_subspec(other, "VConcatChart")
         self.vconcat.append(other)
         self.data, self.vconcat = _combine_subchart_data(self.data, self.vconcat)
-        self.params, self.vconcat = _combine_subchart_params(self.params, self.vconcat)
+        self.params, self.vconcat, _ = _combine_subchart_params(self.params, self.vconcat)
         return self
 
     def __and__(self, other: ChartType) -> Self:
@@ -4821,7 +4825,8 @@ class LayerChart(TopLevelMixin, _EncodingMixin, core.TopLevelLayerSpec):
         self.data, self.layer = _combine_subchart_data(self.data, self.layer)
         # Currently (Vega-Lite 5.5) the same param can't occur on two layers
         self.layer = _remove_duplicate_params(self.layer)
-        self.params, self.layer = _combine_subchart_params(self.params, self.layer)
+        self.params, self.layer, warnings_list = _combine_subchart_params(self.params, self.layer)
+        _issue_param_warnings_once(self, warnings_list)
 
         # Some properties are not allowed within layer; we'll move to parent.
         layer_props = ("height", "width", "view")
@@ -4862,7 +4867,7 @@ class LayerChart(TopLevelMixin, _EncodingMixin, core.TopLevelLayerSpec):
         _check_if_can_be_layered(other)
         self.layer.append(other)
         self.data, self.layer = _combine_subchart_data(self.data, self.layer)
-        self.params, self.layer = _combine_subchart_params(self.params, self.layer)
+        self.params, self.layer, _ = _combine_subchart_params(self.params, self.layer)
         return self
 
     def __add__(self, other: ChartType) -> Self:
@@ -5012,12 +5017,13 @@ class FacetChart(TopLevelMixin, core.TopLevelFacetSpec):
             raise TypeError(msg)
         _check_if_valid_subspec(spec, "FacetChart")
         _spec_as_list = [spec]
-        params, _spec_as_list = _combine_subchart_params(params, _spec_as_list)
+        params, _spec_as_list, warnings_list = _combine_subchart_params(params, _spec_as_list)
         spec = _spec_as_list[0]
         super().__init__(data=data, spec=spec, facet=facet, params=params, **kwargs)
         self.data: Optional[ChartDataType]
         self.spec: ChartType
         self.params: Optional[Sequence[_Parameter]]
+        _issue_param_warnings_once(self, warnings_list)
 
     def transformed_data(
         self, row_limit: int | None = None, exclude: Iterable[str] | None = None
@@ -5156,6 +5162,99 @@ _Parameter: TypeAlias = (
 )
 
 
+class ParamPropagationWarning(UserWarning):
+    """Warning for selection/parameter propagation issues in multi-view charts."""
+
+    pass
+
+
+def _get_chart_path(
+    subchart: ChartType,
+    index: int,
+    container_type: Literal["concat", "hconcat", "vconcat", "layer", "facet", "repeat"],
+) -> str:
+    """Generate a human-readable path for a subchart within a container."""
+    if isinstance(subchart, Chart):
+        name = subchart.name if subchart.name is not Undefined else "chart"
+        return f"{container_type}[{index}] ({name})"
+    elif isinstance(subchart, LayerChart):
+        return f"{container_type}[{index}] (layered)"
+    elif isinstance(subchart, (ConcatChart, HConcatChart, VConcatChart)):
+        return f"{container_type}[{index}] (concatenated)"
+    elif isinstance(subchart, FacetChart):
+        return f"{container_type}[{index}] (faceted)"
+    elif isinstance(subchart, RepeatChart):
+        return f"{container_type}[{index}] (repeated)"
+    else:
+        return f"{container_type}[{index}]"
+
+
+def _detect_param_propagation_issues(
+    param_info: list[tuple[_Parameter, dict[str, Any], list[str]]],
+    subcharts: list[ChartType],
+    is_concat: bool,
+) -> list[str]:
+    """
+    Detect parameters that are only bound to a subset of views in a multi-view chart.
+    
+    Returns a list of warning messages for each problematic parameter.
+    Uses local deduplication within a single call (no global state).
+    """
+    warnings_list: list[str] = []
+    seen_params_in_call: set[str] = set()
+    
+    total_subcharts = len(subcharts)
+    if total_subcharts <= 1:
+        return warnings_list
+    
+    for param, pd, views in param_info:
+        if isinstance(param, core.VariableParameter):
+            continue
+        
+        param_name = pd.get("name", "unnamed")
+        bound_views_count = len(views)
+        
+        if bound_views_count > 0 and bound_views_count < total_subcharts:
+            if param_name in seen_params_in_call:
+                continue
+            seen_params_in_call.add(param_name)
+            
+            bound_paths: list[str] = []
+            unbound_paths: list[str] = []
+            
+            for i, subchart in enumerate(subcharts):
+                view_name = _view_name_for_param(subchart, is_concat)
+                is_bound = view_name in views if view_name else False
+                
+                if is_bound:
+                    bound_paths.append(_get_chart_path(subchart, i, "subchart"))
+                else:
+                    unbound_paths.append(_get_chart_path(subchart, i, "subchart"))
+            
+            if unbound_paths:
+                unbound_list = "\n  - ".join(unbound_paths[:5])
+                if len(unbound_paths) > 5:
+                    unbound_list += f"\n  - ... and {len(unbound_paths) - 5} more"
+                
+                bound_list = "\n  - ".join(bound_paths[:5])
+                if len(bound_paths) > 5:
+                    bound_list += f"\n  - ... and {len(bound_paths) - 5} more"
+                
+                msg = (
+                    f"Selection parameter '{param_name}' is only bound to "
+                    f"{bound_views_count} of {total_subcharts} subcharts.\n"
+                    f"Bound to:\n  - {bound_list}\n"
+                    f"Not bound to:\n  - {unbound_list}\n"
+                    f"Consider:\n"
+                    f"  1. Adding the parameter to all subcharts if they should share it\n"
+                    f"  2. Using different parameter names if subcharts should be independent\n"
+                    f"  3. Checking if the parameter was intentionally added to only some subcharts"
+                )
+                warnings_list.append(msg)
+    
+    return warnings_list
+
+
 def _viewless_dict(param: _Parameter) -> dict[str, Any]:
     d = param.to_dict()
     d.pop("views", None)
@@ -5242,7 +5341,7 @@ def _view_name_for_param(subchart: ChartType, is_concat: bool) -> str:
 
 def _combine_subchart_params(  # noqa: C901
     params: Optional[Sequence[_Parameter]], subcharts: list[ChartType]
-) -> tuple[Optional[Sequence[_Parameter]], list[ChartType]]:
+) -> tuple[Optional[Sequence[_Parameter]], list[ChartType], list[str]]:
     if utils.is_undefined(params):
         params = []
     # List of triples related to params, (param, dictionary minus views, views)
@@ -5329,12 +5428,39 @@ def _combine_subchart_params(  # noqa: C901
         if len(v) > 0:
             p.views = v
 
+    propagation_warnings = _detect_param_propagation_issues(
+        param_info, subcharts, is_concat
+    )
+
     subparams: Any = [p for p, _, _ in param_info]
 
     if len(subparams) == 0:
         subparams = Undefined
 
-    return subparams, subcharts
+    return subparams, subcharts, propagation_warnings
+
+
+def _issue_param_warnings_once(chart: Any, warnings_list: list[str]) -> None:
+    """
+    Issue parameter propagation warnings, deduplicated per chart object.
+    
+    Uses a hidden attribute to track issued warnings, ensuring the same warning
+    is only issued once per chart object instance.
+    """
+    if not warnings_list:
+        return
+    
+    warning_attr = "_param_warnings_issued"
+    
+    if not hasattr(chart, warning_attr):
+        object.__setattr__(chart, warning_attr, set())
+    
+    issued_warnings = object.__getattribute__(chart, warning_attr)
+    
+    for warning_msg in warnings_list:
+        if warning_msg not in issued_warnings:
+            issued_warnings.add(warning_msg)
+            warnings.warn(warning_msg, category=ParamPropagationWarning, stacklevel=6)
 
 
 def _get_repeat_strings(

@@ -413,3 +413,222 @@ def test_vconcat_different_data_unique_names():
             f"Layers should have unique names when data differs, "
             f"but both got name: {line_names[0]}"
         )
+
+
+from altair.vegalite.v6.api import ParamPropagationWarning
+
+
+def _collect_param_warnings(w: list) -> list[str]:
+    """Helper to collect warning messages."""
+    return [
+        str(x.message)
+        for x in w
+        if issubclass(x.category, ParamPropagationWarning)
+    ]
+
+
+def _validate_warning_content(msg: str, param_name: str) -> None:
+    """Validate that a warning message contains all required information."""
+    assert param_name in msg, f"Warning should include parameter name '{param_name}'"
+    assert "Bound to" in msg, "Warning should list bound subcharts"
+    assert "Not bound to" in msg, "Warning should list unbound subcharts"
+    assert "subchart" in msg, "Warning should include subchart paths"
+
+
+class TestParamPropagationDiagnostics:
+    """Test suite for parameter propagation diagnosis in multi-view charts."""
+
+    def test_vconcat_partial_binding_warning(self):
+        data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
+        selection = alt.selection_point(fields=["x"], name="my_selection")
+        chart1 = (
+            alt.Chart(data).mark_point().encode(x="x", y="y").add_params(selection)
+        )
+        chart2 = alt.Chart(data).mark_bar().encode(x="x", y="y")
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            _ = (chart1 & chart2).to_dict()
+
+            messages = _collect_param_warnings(w)
+            assert len(messages) == 1, f"Expected exactly 1 warning, got {len(messages)}: {messages}"
+
+            _validate_warning_content(messages[0], "my_selection")
+            assert "subchart[0]" in messages[0]
+            assert "subchart[1]" in messages[0]
+
+    def test_hconcat_partial_binding_warning(self):
+        data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
+        selection = alt.selection_interval(name="brush")
+        chart1 = (
+            alt.Chart(data).mark_point().encode(x="x", y="y").add_params(selection)
+        )
+        chart2 = alt.Chart(data).mark_bar().encode(x="x", y="y")
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            _ = (chart1 | chart2).to_dict()
+
+            messages = _collect_param_warnings(w)
+            assert len(messages) == 1, f"Expected exactly 1 warning, got {len(messages)}: {messages}"
+
+            _validate_warning_content(messages[0], "brush")
+            assert "1 of 2" in messages[0]
+
+    def test_layer_partial_binding_warning(self):
+        data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
+        selection = alt.selection_point(name="layer_select")
+        layer1 = (
+            alt.Chart(data).mark_point().encode(x="x", y="y").add_params(selection)
+        )
+        layer2 = alt.Chart(data).mark_bar(opacity=0.3).encode(x="x", y="y")
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            _ = (layer1 + layer2).to_dict()
+
+            messages = _collect_param_warnings(w)
+            assert len(messages) == 1, f"Expected exactly 1 warning, got {len(messages)}: {messages}"
+
+            _validate_warning_content(messages[0], "layer_select")
+
+    def test_facet_chart_warning_in_vconcat(self):
+        data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6], "cat": ["A", "B", "A"]})
+        selection = alt.selection_point(name="facet_sel")
+
+        base1 = (
+            alt.Chart(data)
+            .mark_point()
+            .encode(x="x", y="y")
+            .add_params(selection)
+        )
+        facet1 = base1.facet(column="cat")
+
+        base2 = alt.Chart(data).mark_bar().encode(x="x", y="y")
+        facet2 = base2.facet(column="cat")
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            _ = (facet1 & facet2).to_dict()
+
+            messages = _collect_param_warnings(w)
+            assert len(messages) == 1, f"Expected exactly 1 warning, got {len(messages)}: {messages}"
+
+            _validate_warning_content(messages[0], "facet_sel")
+
+    def test_repeat_partial_binding_warning(self):
+        data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6], "z": [7, 8, 9]})
+        selection = alt.selection_point(name="repeat_sel")
+
+        base1 = (
+            alt.Chart(data)
+            .mark_point()
+            .encode(x="x", y="y")
+            .add_params(selection)
+        )
+        repeat1 = base1.repeat(column=["x", "y"])
+
+        base2 = alt.Chart(data).mark_bar().encode(x="x", y="y")
+        repeat2 = base2.repeat(column=["x", "y"])
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            _ = (repeat1 & repeat2).to_dict()
+
+            messages = _collect_param_warnings(w)
+            assert len(messages) == 1, f"Expected exactly 1 warning, got {len(messages)}: {messages}"
+
+            _validate_warning_content(messages[0], "repeat_sel")
+
+    def test_all_bound_no_warning(self):
+        data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
+        selection = alt.selection_point(name="shared")
+        chart1 = alt.Chart(data).mark_point().encode(x="x", y="y")
+        chart2 = alt.Chart(data).mark_bar().encode(x="x", y="y")
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            combined = (chart1 & chart2).add_params(selection)
+            _ = combined.to_dict()
+
+            messages = _collect_param_warnings(w)
+            assert len(messages) == 0, f"Unexpected warnings: {messages}"
+
+    def test_variable_param_no_warning(self):
+        data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
+        var_param = alt.param(name="my_var", value=100)
+        chart1 = (
+            alt.Chart(data)
+            .mark_point(size=var_param)
+            .encode(x="x", y="y")
+            .add_params(var_param)
+        )
+        chart2 = alt.Chart(data).mark_bar().encode(x="x", y="y")
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            _ = (chart1 & chart2).to_dict()
+
+            messages = _collect_param_warnings(w)
+            assert len(messages) == 0, f"Unexpected warnings for variable param: {messages}"
+
+    def test_independent_charts_each_get_warning(self):
+        """Test that two independent charts with the same issue each get their own warning.
+        
+        This is the crucial test: we should NOT use global state that would prevent
+        subsequent charts from issuing warnings about the same issue.
+        """
+        data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
+        selection = alt.selection_point(name="shared_issue")
+
+        def make_problematic_chart():
+            chart1 = (
+                alt.Chart(data)
+                .mark_point()
+                .encode(x="x", y="y")
+                .add_params(selection)
+            )
+            chart2 = alt.Chart(data).mark_bar().encode(x="x", y="y")
+            return chart1 & chart2
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+
+            chart_a = make_problematic_chart()
+            _ = chart_a.to_dict()
+
+            chart_b = make_problematic_chart()
+            _ = chart_b.to_dict()
+
+            messages = _collect_param_warnings(w)
+
+            assert len(messages) == 2, (
+                f"Expected exactly 2 warnings (one for each independent chart), "
+                f"got {len(messages)}. "
+                f"Global state may be preventing subsequent charts from warning."
+            )
+
+            for msg in messages:
+                _validate_warning_content(msg, "shared_issue")
+
+    def test_warning_deduplication_within_single_chart(self):
+        """Test that warnings are deduplicated within a single chart object."""
+        data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
+        selection = alt.selection_point(name="dup_test")
+        chart1 = (
+            alt.Chart(data).mark_point().encode(x="x", y="y").add_params(selection)
+        )
+        chart2 = alt.Chart(data).mark_bar().encode(x="x", y="y")
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            combined = chart1 & chart2
+            _ = combined.to_dict()
+
+            messages = _collect_param_warnings(w)
+            assert len(messages) == 1, (
+                f"Expected exactly 1 warning (deduplicated within single chart object), "
+                f"got {len(messages)}"
+            )
+
+            _validate_warning_content(messages[0], "dup_test")
