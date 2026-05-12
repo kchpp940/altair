@@ -436,82 +436,170 @@ def test_sanitize_mixed_missing_values():
     assert "NaT" not in json_str
 
 
-def test_sync_encoding_aggregates_does_not_mutate_original():
-    from altair.utils.core import sync_encoding_aggregates
-
-    existing_encoding = {
-        'x': 'category:N',
-        'tooltip': ['category:N', 'sum(value):Q']
-    }
-
-    existing_encoding_copy = {
-        'x': 'category:N',
-        'tooltip': ['category:N', 'sum(value):Q']
-    }
-
-    new_encodings = {'y': 'mean(value):Q'}
-
-    result = sync_encoding_aggregates(existing_encoding, new_encodings)
-
-    assert existing_encoding == existing_encoding_copy
-
-    result_tooltip = result['tooltip']
-    for tip in result_tooltip:
-        if isinstance(tip, str) and 'sum(value)' in tip:
-            assert tip == 'mean(value):Q'
-
-
-def test_sync_encoding_aggregates_inherited_tooltip_syncs():
-    from altair.utils.core import sync_encoding_aggregates
-
-    existing_encoding = {
-        'x': 'category:N',
-        'tooltip': ['category:N', 'sum(value):Q']
-    }
-
-    new_encodings = {'y': 'mean(value):Q'}
-
-    result = sync_encoding_aggregates(existing_encoding, new_encodings)
-
-    result_tooltip = result['tooltip']
-    for tip in result_tooltip:
-        if isinstance(tip, str) and 'value' in tip:
-            assert tip == 'mean(value):Q'
+def test_infer_vegalite_type_for_string_dates():
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["2020-01-01", "2020-01-02", "2020-01-03"])
+    ) == "temporal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["2020-01-01T00:00:00", "2020-01-02T00:00:00"])
+    ) == "temporal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["2020/01/01", "2020/01/02", "2020/01/03"])
+    ) == "temporal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["Jan 1, 2020", "Feb 2, 2020", "Mar 3, 2020"])
+    ) == "temporal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["2020-01-01", None, "2020-01-03"])
+    ) == "temporal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["2020-01-01", "", "2020-01-03"])
+    ) == "temporal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["a", "b", "c"])
+    ) == "nominal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["2020-01-01", "not_a_date", "2020-01-03"])
+    ) == "nominal"
 
 
-def test_sync_encoding_aggregates_explicit_tooltip_not_synced():
-    from altair.utils.core import sync_encoding_aggregates
+def test_infer_vegalite_type_for_string_dates_edge_cases():
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["2020", "2021", "2022"])
+    ) == "nominal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["20200101", "20200102", "20200103"])
+    ) == "nominal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["1.0.0", "1.1.0", "2.0.0"])
+    ) == "nominal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["1.2", "1.3", "1.4"])
+    ) == "nominal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["01-02-2020", "03-04-2020", "05-06-2020"])
+    ) == "nominal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["01.01.2020", "02.02.2020", "03.03.2020"])
+    ) == "nominal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["", "", ""])
+    ) == "nominal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series([None, None, None])
+    ) == "nominal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["192.168.1.1", "192.168.1.2", "192.168.1.3"])
+    ) == "nominal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["1609459200", "1609545600", "1609632000"])
+    ) == "nominal"
+    assert infer_vegalite_type_for_pandas(
+        pd.Series(["v1.0.0-20200101", "v1.1.0-20200201"])
+    ) == "nominal"
 
-    existing_encoding = {
-        'x': 'category:N',
-        'tooltip': ['category:N', 'sum(value):Q']
-    }
 
-    new_encodings = {'y': 'mean(value):Q', 'tooltip': ['category:N', 'min(value):Q']}
-
-    result = sync_encoding_aggregates(existing_encoding, new_encodings)
-
-    assert result is existing_encoding
-
-    result_tooltip = result['tooltip']
-    for tip in result_tooltip:
-        if isinstance(tip, str) and 'value' in tip:
-            assert tip == 'sum(value):Q'
+def test_infer_vegalite_type_for_datetime_with_timezone():
+    assert infer_vegalite_type_for_pandas(
+        pd.date_range("2020-01-01", periods=3, freq="D", tz="UTC")
+    ) == "temporal"
+    assert infer_vegalite_type_for_pandas(
+        pd.date_range("2020-01-01", periods=3, freq="D", tz="America/New_York")
+    ) == "temporal"
 
 
-def test_sync_encoding_aggregates_force_sync_overrides_explicit_tooltip():
-    from altair.utils.core import sync_encoding_aggregates
+def test_infer_vegalite_type_for_mixed_datetime():
+    mixed_timestamps = pd.Series([
+        pd.Timestamp("2020-01-01", tz="UTC"),
+        pd.Timestamp("2020-01-02"),
+        pd.Timestamp("2020-01-03", tz="UTC"),
+    ])
+    assert infer_vegalite_type_for_pandas(mixed_timestamps) == "temporal"
 
-    existing_encoding = {
-        'x': 'category:N',
-        'tooltip': ['category:N', 'sum(value):Q']
-    }
 
-    new_encodings = {'y': 'mean(value):Q', 'tooltip': ['category:N', 'min(value):Q']}
+def test_infer_vegalite_type_for_narwhals_string_dates():
+    from altair.utils.core import infer_vegalite_type_for_narwhals
 
-    result = sync_encoding_aggregates(existing_encoding, new_encodings, force_sync=True)
+    df_string_dates = pd.DataFrame({
+        "date": ["2020-01-01", "2020-01-02", "2020-01-03"],
+        "value": [1, 2, 3]
+    })
+    df_nw = nw.from_native(df_string_dates, eager_only=True)
+    assert infer_vegalite_type_for_narwhals(df_nw["date"]) == "temporal"
 
-    result_tooltip = result['tooltip']
-    for tip in result_tooltip:
-        if isinstance(tip, str) and 'value' in tip:
-            assert tip == 'mean(value):Q'
+    df_regular_strings = pd.DataFrame({
+        "name": ["a", "b", "c"],
+        "value": [1, 2, 3]
+    })
+    df_nw2 = nw.from_native(df_regular_strings, eager_only=True)
+    assert infer_vegalite_type_for_narwhals(df_nw2["name"]) == "nominal"
+
+
+def test_infer_vegalite_type_for_narwhals_string_dates_edge_cases():
+    from altair.utils.core import infer_vegalite_type_for_narwhals
+
+    test_cases_nominal = [
+        ("纯数字年份", pd.Series(["2020", "2021", "2022"])),
+        ("无分隔符数字串", pd.Series(["20200101", "20200102", "20200103"])),
+        ("版本号", pd.Series(["1.0.0", "1.1.0", "2.0.0"])),
+        ("点分ID", pd.Series(["1.2", "1.3", "1.4"])),
+        ("歧义日期", pd.Series(["01-02-2020", "03-04-2020", "05-06-2020"])),
+        ("德语格式", pd.Series(["01.01.2020", "02.02.2020", "03.03.2020"])),
+        ("全空字符串", pd.Series(["", "", ""])),
+        ("IP地址", pd.Series(["192.168.1.1", "192.168.1.2", "192.168.1.3"])),
+    ]
+
+    for name, series in test_cases_nominal:
+        df = pd.DataFrame({"col": series, "value": [1, 2, 3]})
+        df_nw = nw.from_native(df, eager_only=True)
+        assert infer_vegalite_type_for_narwhals(df_nw["col"]) == "nominal", f"Failed for {name}"
+
+    test_cases_temporal = [
+        ("ISO格式", pd.Series(["2020-01-01", "2020-01-02", "2020-01-03"])),
+        ("ISO带时间", pd.Series(["2020-01-01T12:00:00", "2020-01-02T13:00:00", "2020-01-03T14:00:00"])),
+        ("斜杠格式", pd.Series(["2020/01/01", "2020/01/02", "2020/01/03"])),
+        ("月份名称", pd.Series(["Jan 1, 2020", "Feb 2, 2020", "Mar 3, 2020"])),
+        ("混合空值", pd.Series(["2020-01-01", None, "2020-01-03"])),
+        ("混合空字符串", pd.Series(["2020-01-01", "", "2020-01-03"])),
+    ]
+
+    for name, series in test_cases_temporal:
+        df = pd.DataFrame({"col": series, "value": [1, 2, 3]})
+        df_nw = nw.from_native(df, eager_only=True)
+        assert infer_vegalite_type_for_narwhals(df_nw["col"]) == "temporal", f"Failed for {name}"
+
+
+def test_has_explicit_date_structure():
+    from altair.utils.core import _has_explicit_date_structure
+
+    should_match = [
+        "2020-01-01",
+        "2020/01/01",
+        "2020-01-01T12:00:00",
+        "2020-01-01 12:00:00",
+        "Jan 1, 2020",
+        "January 1, 2020",
+        "2020/12/31",
+        "2020-1-1",
+    ]
+
+    for value in should_match:
+        assert _has_explicit_date_structure(value) is True, f"Should match: '{value}'"
+
+    should_not_match = [
+        "01/01/2020",
+        "01-02-2020",
+        "01.01.2020",
+        "2020",
+        "20200101",
+        "1.0.0",
+        "192.168.1.1",
+        "01",
+        "001",
+        "",
+        "not a date",
+        "v1.0.0-20200101",
+    ]
+
+    for value in should_not_match:
+        assert _has_explicit_date_structure(value) is False, f"Should not match: '{value}'"

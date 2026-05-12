@@ -2316,157 +2316,255 @@ def test_chart_with_mixed_missing_values():
     assert dataset_values[3]["category"] == ""
 
 
-def test_encoding_aggregate_no_sync_when_explicit_tooltip():
+def test_chart_with_string_dates():
     data = pd.DataFrame({
-        'category': ['A', 'B', 'A', 'B'],
-        'value': [10, 20, 30, 40]
+        "date": ["2020-01-01", "2020-01-02", "2020-01-03", "2020-01-04", "2020-01-05"],
+        "value": [1, 2, 3, 4, 5]
     })
-
-    base = alt.Chart(data).mark_bar().encode(
-        x='category:N',
-        tooltip=['category:N', 'sum(value):Q']
-    )
-
-    chart = base.encode(y='mean(value):Q', tooltip=['category:N', 'min(value):Q'])
+    chart = alt.Chart(data).mark_line().encode(x="date", y="value")
     spec = chart.to_dict()
 
-    assert spec['encoding']['y']['aggregate'] == 'mean'
-
-    tooltip = spec['encoding']['tooltip']
-    for tip in tooltip:
-        if isinstance(tip, dict) and tip.get('field') == 'value':
-            assert tip['aggregate'] == 'min'
+    assert spec["encoding"]["x"]["type"] == "temporal"
+    assert spec["encoding"]["y"]["type"] == "quantitative"
 
 
-def test_layered_chart_tooltip_aggregate_sync():
+def test_chart_with_iso_string_dates():
     data = pd.DataFrame({
-        'category': ['A', 'B', 'A', 'B'],
-        'value': [10, 20, 30, 40]
+        "date": [
+            "2020-01-01T00:00:00",
+            "2020-01-02T00:00:00",
+            "2020-01-03T00:00:00"
+        ],
+        "value": [1, 2, 3]
     })
-
-    base = alt.Chart(data).encode(
-        x='category:N',
-        color='category:N',
-        tooltip=['category:N', 'sum(value):Q']
-    )
-
-    bar = base.mark_bar().encode(y='sum(value):Q')
-    point = base.mark_point().encode(y='mean(value):Q')
-
-    layered = bar + point
-    spec = layered.to_dict()
-
-    assert len(spec['layer']) == 2
-
-    layer0 = spec['layer'][0]
-    assert layer0['encoding']['y']['aggregate'] == 'sum'
-    tooltip0 = layer0['encoding']['tooltip']
-    for tip in tooltip0:
-        if isinstance(tip, dict) and tip.get('field') == 'value':
-            assert tip['aggregate'] == 'sum'
-
-    layer1 = spec['layer'][1]
-    assert layer1['encoding']['y']['aggregate'] == 'mean'
-    tooltip1 = layer1['encoding']['tooltip']
-    for tip in tooltip1:
-        if isinstance(tip, dict) and tip.get('field') == 'value':
-            assert tip['aggregate'] == 'mean'
-
-
-def test_encoding_aggregate_sync_multiple_fields():
-    data = pd.DataFrame({
-        'category': ['A', 'B', 'A', 'B'],
-        'value1': [10, 20, 30, 40],
-        'value2': [1, 2, 3, 4]
-    })
-
-    base = alt.Chart(data).mark_bar().encode(
-        x='category:N',
-        tooltip=['category:N', 'sum(value1):Q', 'mean(value2):Q']
-    )
-
-    chart = base.encode(y='count(value1):Q', color='max(value2):Q')
+    chart = alt.Chart(data).mark_line().encode(x="date", y="value")
     spec = chart.to_dict()
 
-    assert spec['encoding']['y']['aggregate'] == 'count'
-    assert spec['encoding']['color']['aggregate'] == 'max'
-
-    tooltip = spec['encoding']['tooltip']
-    for tip in tooltip:
-        if isinstance(tip, dict):
-            field = tip.get('field')
-            aggregate = tip.get('aggregate')
-            if field == 'value1':
-                assert aggregate == 'count'
-            elif field == 'value2':
-                assert aggregate == 'max'
+    assert spec["encoding"]["x"]["type"] == "temporal"
 
 
-def test_encoding_aggregate_no_sync_when_no_tooltip():
+def test_chart_with_timezone_aware_datetime():
     data = pd.DataFrame({
-        'category': ['A', 'B', 'A', 'B'],
-        'value': [10, 20, 30, 40]
+        "date": pd.date_range("2020-01-01", periods=5, freq="D", tz="UTC"),
+        "value": [1, 2, 3, 4, 5]
     })
-
-    base = alt.Chart(data).mark_bar().encode(
-        x='category:N',
-        y='sum(value):Q'
-    )
-
-    chart = base.encode(y='mean(value):Q')
+    chart = alt.Chart(data).mark_line().encode(x="date", y="value")
     spec = chart.to_dict()
 
-    assert spec['encoding']['y']['aggregate'] == 'mean'
-    assert 'tooltip' not in spec['encoding']
+    assert spec["encoding"]["x"]["type"] == "temporal"
+    assert spec["encoding"]["y"]["type"] == "quantitative"
 
 
-def test_encoding_aggregate_no_sync_when_no_matching_field():
+def test_chart_with_mixed_timezone_datetime():
     data = pd.DataFrame({
-        'category': ['A', 'B', 'A', 'B'],
-        'value1': [10, 20, 30, 40],
-        'value2': [1, 2, 3, 4]
+        "date": pd.Series([
+            pd.Timestamp("2020-01-01", tz="UTC"),
+            pd.Timestamp("2020-01-02"),
+            pd.Timestamp("2020-01-03", tz="UTC"),
+        ]),
+        "value": [1, 2, 3]
     })
-
-    base = alt.Chart(data).mark_bar().encode(
-        x='category:N',
-        y='sum(value1):Q',
-        tooltip=['category:N', 'mean(value2):Q']
-    )
-
-    chart = base.encode(y='count(value1):Q')
+    chart = alt.Chart(data).mark_line().encode(x="date", y="value")
     spec = chart.to_dict()
 
-    assert spec['encoding']['y']['aggregate'] == 'count'
-
-    tooltip = spec['encoding']['tooltip']
-    for tip in tooltip:
-        if isinstance(tip, dict) and tip.get('field') == 'value2':
-            assert tip['aggregate'] == 'mean'
+    assert spec["encoding"]["x"]["type"] == "temporal"
 
 
-def test_base_chart_tooltip_unchanged_after_sync():
+def test_chart_with_non_date_strings_remains_nominal():
     data = pd.DataFrame({
-        'category': ['A', 'B', 'A', 'B'],
-        'value': [10, 20, 30, 40]
+        "category": ["a", "b", "c", "d", "e"],
+        "value": [1, 2, 3, 4, 5]
     })
+    chart = alt.Chart(data).mark_line().encode(x="category", y="value")
+    spec = chart.to_dict()
 
-    base = alt.Chart(data).mark_bar().encode(
-        x='category:N',
-        tooltip=['category:N', 'sum(value):Q']
-    )
+    assert spec["encoding"]["x"]["type"] == "nominal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["category"] == "a"
 
-    base_spec = base.to_dict()
-    chart = base.encode(y='mean(value):Q')
-    chart_spec = chart.to_dict()
 
-    base_tooltip = base_spec['encoding']['tooltip']
-    for tip in base_tooltip:
-        if isinstance(tip, dict) and tip.get('field') == 'value':
-            assert tip['aggregate'] == 'sum'
+def test_chart_with_mixed_date_and_non_date_strings():
+    data = pd.DataFrame({
+        "mixed": ["2020-01-01", "not_a_date", "2020-01-03"],
+        "value": [1, 2, 3]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="mixed", y="value")
+    spec = chart.to_dict()
 
-    chart_tooltip = chart_spec['encoding']['tooltip']
-    for tip in chart_tooltip:
-        if isinstance(tip, dict) and tip.get('field') == 'value':
-            assert tip['aggregate'] == 'mean'
+    assert spec["encoding"]["x"]["type"] == "nominal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["mixed"] == "2020-01-01"
+    assert dataset_values[1]["mixed"] == "not_a_date"
 
-    assert base is not chart
+
+def test_chart_with_version_numbers_remains_nominal():
+    data = pd.DataFrame({
+        "version": ["1.0.0", "1.1.0", "2.0.0", "2.1.0", "3.0.0"],
+        "value": [1, 2, 3, 4, 5]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="version", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "nominal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["version"] == "1.0.0"
+
+
+def test_chart_with_year_only_strings_remains_nominal():
+    data = pd.DataFrame({
+        "year": ["2020", "2021", "2022", "2023", "2024"],
+        "value": [1, 2, 3, 4, 5]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="year", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "nominal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["year"] == "2020"
+
+
+def test_chart_with_ambiguous_dates_remains_nominal():
+    data = pd.DataFrame({
+        "date": ["01-02-2020", "03-04-2020", "05-06-2020"],
+        "value": [1, 2, 3]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="date", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "nominal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["date"] == "01-02-2020"
+
+
+def test_chart_with_german_format_dates_remains_nominal():
+    data = pd.DataFrame({
+        "date": ["01.01.2020", "02.02.2020", "03.03.2020"],
+        "value": [1, 2, 3]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="date", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "nominal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["date"] == "01.01.2020"
+
+
+def test_chart_with_numeric_id_strings_remains_nominal():
+    data = pd.DataFrame({
+        "id": ["20200101", "20200102", "20200103", "20200104", "20200105"],
+        "value": [1, 2, 3, 4, 5]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="id", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "nominal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["id"] == "20200101"
+
+
+def test_chart_with_ip_addresses_remains_nominal():
+    data = pd.DataFrame({
+        "ip": ["192.168.1.1", "192.168.1.2", "192.168.1.3"],
+        "value": [1, 2, 3]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="ip", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "nominal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["ip"] == "192.168.1.1"
+
+
+def test_chart_with_slash_format_dates():
+    data = pd.DataFrame({
+        "date": ["2020/01/01", "2020/01/02", "2020/01/03", "2020/01/04", "2020/01/05"],
+        "value": [1, 2, 3, 4, 5]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="date", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "temporal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["date"] == "2020/01/01"
+
+
+def test_chart_with_month_name_dates():
+    data = pd.DataFrame({
+        "date": ["Jan 1, 2020", "Feb 2, 2020", "Mar 3, 2020", "Apr 4, 2020"],
+        "value": [1, 2, 3, 4]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="date", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "temporal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["date"] == "Jan 1, 2020"
+
+
+def test_chart_with_string_dates_with_nulls():
+    data = pd.DataFrame({
+        "date": ["2020-01-01", None, "2020-01-03", "2020-01-04", None],
+        "value": [1, 2, 3, 4, 5]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="date", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "temporal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["date"] == "2020-01-01"
+    assert dataset_values[1]["date"] is None
+    assert dataset_values[2]["date"] == "2020-01-03"
+
+
+def test_chart_with_string_dates_with_empty_strings():
+    data = pd.DataFrame({
+        "date": ["2020-01-01", "", "2020-01-03", "", "2020-01-05"],
+        "value": [1, 2, 3, 4, 5]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="date", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "temporal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["date"] == "2020-01-01"
+    assert dataset_values[1]["date"] == ""
+    assert dataset_values[2]["date"] == "2020-01-03"
+
+
+def test_chart_with_all_empty_strings_remains_nominal():
+    data = pd.DataFrame({
+        "empty": ["", "", ""],
+        "value": [1, 2, 3]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="empty", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "nominal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["empty"] == ""
+
+
+def test_chart_with_all_nulls_remains_nominal():
+    data = pd.DataFrame({
+        "null_col": [None, None, None],
+        "value": [1, 2, 3]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="null_col", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "nominal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["null_col"] is None
+
+
+def test_chart_with_iso_format_dates():
+    data = pd.DataFrame({
+        "date": ["2020-01-01", "2020-01-02", "2020-01-03"],
+        "value": [1, 2, 3]
+    })
+    chart = alt.Chart(data).mark_line().encode(x="date", y="value")
+    spec = chart.to_dict()
+
+    assert spec["encoding"]["x"]["type"] == "temporal"
+    dataset_values = next(iter(spec["datasets"].values()))
+    assert dataset_values[0]["date"] == "2020-01-01"

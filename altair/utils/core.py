@@ -225,6 +225,77 @@ SHORTHAND_KEYS: frozenset[Literal["field", "aggregate", "type", "timeUnit"]] = (
 )
 
 
+def _has_explicit_date_structure(value: Any) -> bool:
+    """
+    Check if a string value has an explicit date structure.
+    
+    Returns True only for formats that are clearly intended as dates,
+    not for ambiguous formats that could be IDs, version numbers, etc.
+    
+    Explicit date structures include:
+    - YYYY-MM-DD or YYYY/MM/DD (with 4-digit year)
+    - ISO 8601 format with T separator
+    - Month names (Jan, Feb, etc.)
+    
+    Explicitly excluded:
+    - Pure numbers (could be years, but also IDs)
+    - Ambiguous formats like DD-MM-YYYY vs MM-DD-YYYY
+    - Locale-dependent formats like DD.MM.YYYY
+    """
+    import re
+
+    if not isinstance(value, str):
+        return False
+
+    value = value.strip()
+    if not value:
+        return False
+
+    patterns = [
+        r'^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T].*)?$',
+        r'^\d{4}-\d{2}-\d{2}T',
+        r'.*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*.*\d{4}.*',
+    ]
+
+    for pattern in patterns:
+        if re.match(pattern, value, re.IGNORECASE):
+            return True
+
+    return False
+
+
+def _is_date_like(data: Any) -> bool:
+    """
+    Check if data contains date-like values using conservative heuristics.
+    
+    This function uses a very conservative approach to avoid false positives.
+    It returns True only when:
+    1. All non-null, non-empty string values can be parsed as dates
+    2. At least one value is a valid date (not just NaT)
+    3. ALL non-null, non-empty values have explicit date structure
+    
+    This prevents misclassifying IDs, version numbers, or other numeric strings.
+    """
+    import pandas as pd
+
+    non_null = [x for x in data if pd.notna(x)]
+    if not non_null:
+        return False
+
+    non_empty = [x for x in non_null if x != ""]
+    if not non_empty:
+        return False
+
+    if not all(_has_explicit_date_structure(v) for v in non_empty):
+        return False
+
+    try:
+        parsed = pd.to_datetime(non_null, errors="raise")
+        return not pd.isna(parsed).all()
+    except (ValueError, TypeError):
+        return False
+
+
 def infer_vegalite_type_for_pandas(
     data: Any,
 ) -> InferredVegaLiteType | tuple[InferredVegaLiteType, list[Any]]:
@@ -237,7 +308,6 @@ def infer_vegalite_type_for_pandas(
     ----------
     data: Any
     """
-    # This is safe to import here, as this function is only called on pandas input.
     from pandas.api.types import infer_dtype
 
     typ = infer_dtype(data, skipna=False)
@@ -254,6 +324,8 @@ def infer_vegalite_type_for_pandas(
     elif typ == "categorical" and hasattr(data, "cat") and data.cat.ordered:
         return ("ordinal", data.cat.categories.tolist())
     elif typ in {"string", "bytes", "categorical", "boolean", "mixed", "unicode"}:
+        if typ in {"string", "mixed", "unicode"} and _is_date_like(data):
+            return "temporal"
         return "nominal"
     elif typ in {
         "datetime",
@@ -712,6 +784,39 @@ def parse_shorthand(  # noqa: C901
     return attrs
 
 
+def _is_date_like_narwhals(column: nw.Series) -> bool:
+    """
+    Check if a narwhals column contains date-like values using conservative heuristics.
+    
+    This function uses a very conservative approach to avoid false positives.
+    It returns True only when:
+    1. All non-null, non-empty string values can be parsed as dates
+    2. At least one value is a valid date (not just NaT)
+    3. ALL non-null, non-empty values have explicit date structure
+    
+    This prevents misclassifying IDs, version numbers, or other numeric strings.
+    """
+    import pandas as pd
+
+    non_null = column.drop_nulls()
+    if non_null.is_empty():
+        return False
+
+    non_null_list = non_null.to_list()
+    non_empty = [x for x in non_null_list if x != ""]
+    if not non_empty:
+        return False
+
+    if not all(_has_explicit_date_structure(v) for v in non_empty):
+        return False
+
+    try:
+        parsed = pd.to_datetime(non_null_list, errors="raise")
+        return not pd.isna(parsed).all()
+    except (ValueError, TypeError):
+        return False
+
+
 def infer_vegalite_type_for_narwhals(
     column: nw.Series,
 ) -> InferredVegaLiteType | tuple[InferredVegaLiteType, list]:
@@ -721,14 +826,15 @@ def infer_vegalite_type_for_narwhals(
         and not (categories := column.cat.get_categories()).is_empty()
     ):
         return "ordinal", categories.to_list()
-    if dtype == nw.String or dtype == nw.Categorical or dtype == nw.Boolean:  # noqa: PLR1714
+    if dtype == nw.String:
+        if _is_date_like_narwhals(column):
+            return "temporal"
+        return "nominal"
+    if dtype == nw.Categorical or dtype == nw.Boolean:
         return "nominal"
     elif dtype.is_numeric():
         return "quantitative"
     elif dtype == nw.Datetime or dtype == nw.Date:  # noqa: PLR1714
-        # We use `== nw.Datetime` to check for any kind of Datetime, regardless of time
-        # unit and time zone. Prefer this over `dtype in {nw.Datetime, nw.Date}`,
-        # see https://narwhals-dev.github.io/narwhals/backcompat.
         return "temporal"
     else:
         msg = f"Unexpected DtypeKind: {dtype}"
