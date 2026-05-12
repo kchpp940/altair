@@ -19,7 +19,6 @@ import narwhals.stable.v1 as nw
 from altair import theme, utils
 from altair.expr import core as _expr_core
 from altair.utils import Optional, SchemaBase, Undefined
-from altair.utils.core import merge_theme_and_chart_spec
 from altair.utils.data_quality import (
     DataQualityChecker,
     DataQualityReport,
@@ -32,6 +31,11 @@ from altair.utils.data import DataType
 from altair.utils.data import is_data_type as _is_data_type
 from altair.utils.schemapi import ConditionLike, _TypeMap
 
+from ._data_prep import (
+    consolidate_data as _consolidate_data,
+    dataset_name as _dataset_name,
+    prepare_data as _prepare_data,
+)
 from .compiler import vegalite_compilers
 from .data import data_transformers
 from .display import VEGA_VERSION, VEGAEMBED_VERSION, VEGALITE_VERSION, renderers
@@ -210,101 +214,6 @@ __all__ = [
 
 ChartDataType: TypeAlias = Optional[DataType | core.Data | str | core.Generator]
 _TSchemaBase = TypeVar("_TSchemaBase", bound=SchemaBase)
-
-
-# ------------------------------------------------------------------------
-# Data Utilities
-def _dataset_name(values: dict[str, Any] | list[str] | InlineDataset) -> str:
-    """
-    Generate a unique hash of the data.
-
-    Parameters
-    ----------
-    values : list, dict, core.InlineDataset
-        A representation of data values.
-
-    Returns
-    -------
-    name : string
-        A unique name generated from the hash of the values.
-    """
-    if isinstance(values, core.InlineDataset):
-        values = values.to_dict()
-    if values == [{}]:
-        return "empty"
-    values_json = json.dumps(values, sort_keys=True, default=str)
-    hsh = hashlib.sha256(values_json.encode()).hexdigest()[:32]
-    return "data-" + hsh
-
-
-def _consolidate_data(
-    data: ChartDataType | UrlData, context: dict[str, Any]
-) -> ChartDataType | NamedData | InlineData | UrlData:
-    """
-    If data is specified inline, then move it to context['datasets'].
-
-    This function will modify context in-place, and return a new version of data
-    """
-    values: Any = Undefined
-    kwds: dict = {}
-
-    if isinstance(data, core.InlineData):
-        if utils.is_undefined(data.name) and not utils.is_undefined(data.values):
-            if isinstance(data.values, core.InlineDataset):
-                values = data.to_dict()["values"]
-            else:
-                values = data.values
-            kwds = {"format": data.format}
-
-    elif isinstance(data, dict) and ("name" not in data) and ("values" in data):
-        values = data["values"]
-        kwds = {k: v for k, v in data.items() if k != "values"}
-
-    if not utils.is_undefined(values):
-        name = _dataset_name(values)
-        data = core.NamedData(name=name, **kwds)
-        context.setdefault("datasets", {})[name] = values
-
-    return data
-
-
-def _prepare_data(
-    data: ChartDataType, context: dict[str, Any] | None = None
-) -> ChartDataType | NamedData | InlineData | UrlData | Any:
-    """
-    Convert input data to data for use within schema.
-
-    Parameters
-    ----------
-    data :
-        The input dataset in the form of a DataFrame, dictionary, altair data
-        object, or other type that is recognized by the data transformers.
-    context : dict (optional)
-        The to_dict context in which the data is being prepared. This is used
-        to keep track of information that needs to be passed up and down the
-        recursive serialization routine, such as global named datasets.
-    """
-    if data is Undefined:
-        return data
-
-    # convert dataframes  or objects with __geo_interface__ to dict
-    elif not isinstance(data, dict) and _is_data_type(data):
-        if func := data_transformers.get():
-            data = func(nw.to_native(data, pass_through=True))
-
-    # convert string input to a URLData
-    elif isinstance(data, str):
-        data = core.UrlData(data)
-
-    # consolidate inline data to top-level datasets
-    if context is not None and data_transformers.consolidate_datasets:
-        data = _consolidate_data(data, context)
-
-    # if data is still not a recognized type, then return
-    if not isinstance(data, (dict, core.Data)):
-        warnings.warn(f"data of type {type(data)} not recognized", stacklevel=1)
-
-    return data
 
 
 # ------------------------------------------------------------------------
@@ -2127,8 +2036,7 @@ class TopLevelMixin(mixins.ConfigMethodMixin):
                 vegalite_spec["$schema"] = SCHEMA_URL
 
             if func := theme.get():
-                theme_config = func()
-                vegalite_spec = merge_theme_and_chart_spec(theme_config, vegalite_spec)
+                vegalite_spec = utils.update_nested(func(), vegalite_spec, copy=True)
             else:
                 msg = (
                     f"Expected a theme to be set but got {None!r}.\n"
