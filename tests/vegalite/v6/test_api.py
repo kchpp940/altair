@@ -907,10 +907,108 @@ def test_save_html(basic_chart, inline):
 
     if inline:
         assert '<script type="text/javascript">' in content
+        assert 'src="https://cdn.jsdelivr.net' not in content
+        assert "vega" in content.lower()
+        assert "vega-lite" in content.lower()
+        assert "vega-embed" in content.lower()
     else:
         assert 'src="https://cdn.jsdelivr.net/npm/vega@6' in content
         assert 'src="https://cdn.jsdelivr.net/npm/vega-lite@6' in content
         assert 'src="https://cdn.jsdelivr.net/npm/vega-embed@7' in content
+
+    assert "datasets" in content or '"values"' in content or "data-" in content
+    assert "embedOptions" not in content or '"theme"' not in content
+
+
+def test_save_html_without_vl_convert_raises_for_inline(basic_chart):
+    """Test that save(html, inline=True) raises error when vl-convert is not installed.
+
+    This verifies proper error handling when trying to create offline HTML
+    without the required vl-convert-python package.
+    """
+    from importlib.util import find_spec
+
+    if find_spec("vl_convert") is not None:
+        pytest.skip("vl_convert is installed, skipping this test")
+    
+    out = io.StringIO()
+    with pytest.raises(ImportError) as err:
+        basic_chart.save(out, format="html", inline=True)
+    assert "vl-convert-python" in str(err.value)
+
+
+def test_save_html_without_inline_works_without_vl_convert(basic_chart):
+    """Test that save(html) without inline=True works even without vl-convert.
+
+    This verifies that standard HTML export (with CDN references) does not
+    require vl-convert-python.
+    """
+    from importlib.util import find_spec
+
+    if find_spec("vl_convert") is not None:
+        pytest.skip("vl_convert is installed, skipping this test")
+    
+    out = io.StringIO()
+    basic_chart.save(out, format="html")
+    out.seek(0)
+    content = out.read()
+    
+    assert content.startswith("<!DOCTYPE html>")
+    assert 'src="https://cdn.jsdelivr.net/npm/vega@6' in content
+
+
+def test_save_html_contains_vega_theme_config_without_inline():
+    """Test that Vega theme config is embedded directly in standard HTML export.
+
+    This test does NOT require vl-convert. It verifies that Vega themes (like 'dark', 'ggplot2')
+    have their config embedded directly in the spec rather than referenced via embedOptions.theme.
+    """
+    import pandas as pd
+
+    data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
+    chart = alt.Chart(data).mark_point().encode(x="x", y="y")
+
+    with alt.theme.enable("dark"):
+        out = io.StringIO()
+        chart.save(out, format="html")
+        out.seek(0)
+        content = out.read()
+
+    assert '"#333"' in content
+    assert '"#fff"' in content
+    assert '"#888"' in content
+    assert "embedOptions" not in content or '"theme"' not in content
+    assert "datasets" in content or '"values"' in content or "data-" in content
+    assert 'src="https://cdn.jsdelivr.net/npm/vega@6' in content
+
+
+@skip_requires_vl_convert
+def test_save_html_contains_vega_theme_config_with_inline():
+    """Test that Vega theme config is embedded directly in inline HTML export.
+
+    This test requires vl-convert. It verifies that inline HTML export has no CDN references
+    and contains all required components for offline viewing.
+    """
+    import pandas as pd
+
+    data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
+    chart = alt.Chart(data).mark_point().encode(x="x", y="y")
+
+    with alt.theme.enable("dark"):
+        out = io.StringIO()
+        chart.save(out, format="html", inline=True)
+        out.seek(0)
+        content = out.read()
+
+    assert '"#333"' in content
+    assert '"#fff"' in content
+    assert '"#888"' in content
+    assert "embedOptions" not in content or '"theme"' not in content
+    assert "datasets" in content or '"values"' in content or "data-" in content
+    assert 'src="https://cdn.jsdelivr.net' not in content
+    assert "vega" in content.lower()
+    assert "vega-lite" in content.lower()
+    assert "vega-embed" in content.lower()
 
 
 @skip_requires_vl_convert

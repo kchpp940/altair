@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, get_args
 
 from altair.utils.deprecation import deprecated_static_only
@@ -24,6 +26,20 @@ if TYPE_CHECKING:
 
 AltairThemes: TypeAlias = Literal["default", "opaque"]
 VEGA_THEMES: list[LiteralString] = list(get_args(VegaThemes))
+
+VEGA_THEMES_DATA: dict[str, Any] = {}
+
+
+def _load_vega_themes() -> dict[str, Any]:
+    """Load vega themes from vega-themes.json file."""
+    global VEGA_THEMES_DATA
+    if VEGA_THEMES_DATA:
+        return VEGA_THEMES_DATA
+    themes_file = Path(__file__).parent / "schema" / "vega-themes.json"
+    if themes_file.exists():
+        with themes_file.open() as f:
+            VEGA_THEMES_DATA = json.load(f)
+    return VEGA_THEMES_DATA
 
 
 # HACK: See for `LiteralString` requirement in `name`
@@ -78,16 +94,31 @@ class ThemeRegistry(PluginRegistry[Plugin[ThemeConfig], ThemeConfig]):
 
 
 class VegaTheme:
-    """Implementation of a builtin vega theme."""
+    """Implementation of a builtin vega theme.
+
+    The theme configuration is loaded from vega-themes.json and embedded directly
+    into the chart specification, ensuring the theme works correctly in offline
+    scenarios (e.g., exported HTML files).
+    """
 
     def __init__(self, theme: str) -> None:
         self.theme = theme
 
     def __call__(self) -> ThemeConfig:
-        return {
-            "usermeta": {"embedOptions": {"theme": self.theme}},
-            "config": {"view": {"continuousWidth": 300, "continuousHeight": 300}},
-        }
+        themes_data = _load_vega_themes()
+        theme_config = themes_data.get(self.theme, {})
+        result: ThemeConfig = {}
+        if theme_config:
+            for key, value in theme_config.items():
+                result[key] = value
+        else:
+            result["usermeta"] = {"embedOptions": {"theme": self.theme}}
+        if "view" not in result.get("config", {}):
+            result.setdefault("config", {})["view"] = {
+                "continuousWidth": 300,
+                "continuousHeight": 300,
+            }
+        return result
 
     def __repr__(self) -> str:
         return f"VegaTheme({self.theme!r})"

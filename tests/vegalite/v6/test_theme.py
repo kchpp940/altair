@@ -41,13 +41,22 @@ def chart() -> alt.Chart:
 
 
 def test_vega_themes(chart) -> None:
+    themes_file = Path(schema.__file__).parent / "vega-themes.json"
+    with themes_file.open() as f:
+        vega_themes_data = json.load(f)
+    
     for theme_name in VEGA_THEMES:
         with theme.enable(theme_name):
             dct = chart.to_dict()
-        assert dct["usermeta"] == {"embedOptions": {"theme": theme_name}}
-        assert dct["config"] == {
-            "view": {"continuousWidth": 300, "continuousHeight": 300}
-        }
+        
+        expected_theme_config = vega_themes_data.get(theme_name, {})
+        expected_config = expected_theme_config.get("config", {})
+        
+        if "view" not in expected_config:
+            expected_config["view"] = {"continuousWidth": 300, "continuousHeight": 300}
+        
+        assert "usermeta" not in dct
+        assert dct["config"] == expected_config
 
 
 @slow
