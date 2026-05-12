@@ -77,11 +77,7 @@ from altair.vegalite.v6.schema._config import (
     ViewBackgroundKwds,
     ViewConfigKwds,
 )
-from altair.vegalite.v6.theme import (
-    export_theme_package as _export_theme_package,
-    import_theme_package as _import_theme_package,
-    themes as _themes,
-)
+from altair.vegalite.v6.theme import themes as _themes
 
 if TYPE_CHECKING:
     import sys
@@ -168,17 +164,12 @@ __all__ = [
     "ViewConfigKwds",
     "active",
     "enable",
-    "export_theme_package",
     "get",
-    "import_theme_package",
     "names",
     "options",
     "register",
     "unregister",
 ]
-
-export_theme_package = _export_theme_package
-import_theme_package = _import_theme_package
 
 
 def register(
@@ -309,11 +300,4 @@ def __getattr__(name: str) -> Any:
 def _register(
     name: LiteralString, fn: Plugin[ThemeConfig] | None, /
 ) -> Plugin[ThemeConfig] | None:
-    if fn is None:
-        return _themes._plugins.pop(name, None)
-    elif _themes.plugin_type(fn):
-        _themes._plugins[name] = fn
-        return fn
-    else:
-        msg = f"{type(fn).__name__!r} is not a callable theme\n\n{fn!r}"
-        raise TypeError(msg)
+    return _themes.register(name, fn)

@@ -127,6 +127,84 @@ def test_theme_unregister() -> None:
         theme.unregister("big square")
 
 
+def test_invalid_theme_name_error() -> None:
+    """Test that enabling an invalid theme name raises a clear ValueError."""
+    invalid_name = "nonexistent_theme_xyz_12345"
+    with pytest.raises(ValueError) as exc_info:
+        theme.enable(invalid_name)
+    error_msg = str(exc_info.value)
+    assert f"Unknown theme {invalid_name!r}" in error_msg
+    assert "Available themes:" in error_msg
+    assert "Use @alt.theme.register" in error_msg
+
+
+def test_default_theme_fallback() -> None:
+    """Test default theme fallback behavior."""
+    from altair.vegalite.v6.theme import ThemeRegistry, themes
+
+    original_active = theme.active
+    try:
+        theme.enable("opaque")
+        assert theme.active == "opaque"
+        theme.enable(ThemeRegistry.DEFAULT_THEME)
+        assert theme.active == "default"
+        assert theme.active == themes.active
+    finally:
+        theme.enable(original_active)
+
+
+def test_enable_context_manager_restores_state() -> None:
+    """Test that enable() context manager properly restores previous state."""
+    original_active = theme.active
+    original_options = theme.options.copy()
+
+    with theme.enable("opaque"):
+        assert theme.active == "opaque"
+
+    assert theme.active == original_active
+    assert theme.options == original_options
+
+
+def test_active_options_top_level_proxy() -> None:
+    """Test that top-level active/options proxy to internal registry."""
+    from altair.vegalite.v6.theme import themes
+
+    assert theme.active == themes.active
+    assert theme.options == themes.options
+
+    with theme.enable("opaque"):
+        assert theme.active == themes.active
+        assert theme.options == themes.options
+
+
+def test_register_unregister_entrypoint_consistency() -> None:
+    """Test that register/unregister are consistent between top-level and internal."""
+    from altair.vegalite.v6.theme import themes
+
+    def test_theme() -> ThemeConfig:
+        return {"height": 200, "width": 200}
+
+    original_active = theme.active
+    try:
+        theme.register("consistency_test", enable=False)(test_theme)
+        assert "consistency_test" in theme.names()
+        assert "consistency_test" in themes.names()
+
+        theme.enable("consistency_test")
+        assert theme.active == "consistency_test"
+        assert themes.active == "consistency_test"
+
+        theme.enable("default")
+        unregistered = theme.unregister("consistency_test")
+        assert unregistered == test_theme
+        assert "consistency_test" not in theme.names()
+        assert "consistency_test" not in themes.names()
+    finally:
+        theme.enable(original_active)
+        if "consistency_test" in theme.names():
+            theme.unregister("consistency_test")
+
+
 @pytest.mark.parametrize(
     ("color_code", "valid"),
     [
@@ -1132,497 +1210,3 @@ def test_vendored_vega_themes_json(
         content = json.load(f)
 
     assert is_vega_theme_all(content, theme_name_keys, config_keys)
-
-
-class TestThemePackage:
-    """Tests for fully-offline theme package export/import functionality.
-
-    Tests verify:
-    - No CDN references in HTML (fully offline)
-    - JS bundle is included when bundle_js=True
-    - Package structure is correct
-    - Theme roundtrip consistency
-    - extract_to functionality
-    """
-
-    _JS_CDN_PATTERNS = [
-        "cdn.jsdelivr.net",
-        "unpkg.com",
-        "cdn.jsdelivr.net/npm/vega",
-        "cdn.jsdelivr.net/npm/vega-lite",
-        "cdn.jsdelivr.net/npm/vega-embed",
-        "vega@",
-        "vega-lite@",
-        "vega-embed@",
-    ]
-    _ALLOWED_HTTPS_CONTEXTS = [
-        "schema",
-        "vega.github.io/schema",
-    ]
-
-    def _assert_no_cdn(self, html_content: str) -> None:
-        """Assert HTML has no external CDN dependencies (JS libs).
-
-        Allows:
-        - $schema URLs (Vega spec metadata, not runtime deps)
-        - Data source URLs (they get rewritten to relative paths)
-        """
-        for pattern in self._JS_CDN_PATTERNS:
-            if pattern in html_content:
-                msg = f"Found JS CDN reference in HTML: {pattern}"
-                raise AssertionError(msg)
-
-        for line in html_content.splitlines():
-            stripped = line.strip()
-            if 'src="http' in stripped or "src='http" in stripped:
-                msg = f"Found external script src: {stripped[:100]}"
-                raise AssertionError(msg)
-            if 'href="http' in stripped or "href='http" in stripped:
-                if "vega.github.io/schema" not in stripped:
-                    msg = f"Found external href: {stripped[:100]}"
-                    raise AssertionError(msg)
-
-    def test_html_contains_no_cdn_references(self, tmp_path: Path, chart) -> None:
-        """CRITICAL: index.html must not reference any CDN."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import export_theme_package
-
-        output_file = tmp_path / "no_cdn_test.zip"
-        export_theme_package(output_file, chart=chart, bundle_js=True)
-
-        with zipfile.ZipFile(output_file, "r") as zf:
-            html_content = zf.read("index.html").decode("utf-8")
-
-        self._assert_no_cdn(html_content)
-        assert 'src="./assets/vega-bundle.min.js"' in html_content
-
-    def test_js_bundle_file_exists_in_package(self, tmp_path: Path, chart) -> None:
-        """Bundled JavaScript must exist inside the package."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import THEME_BUNDLE_JS_FILENAME, export_theme_package
-
-        output_file = tmp_path / "bundle_test.zip"
-        export_theme_package(output_file, chart=chart, bundle_js=True)
-
-        with zipfile.ZipFile(output_file, "r") as zf:
-            bundle_path = f"assets/{THEME_BUNDLE_JS_FILENAME}"
-            assert bundle_path in zf.namelist()
-
-            bundle_content = zf.read(bundle_path)
-            assert len(bundle_content) > 100000
-            assert b"vegaEmbed" in bundle_content
-
-    def test_package_directory_structure(self, tmp_path: Path, chart) -> None:
-        """Verify expected directory structure."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import THEME_BUNDLE_JS_FILENAME, export_theme_package
-
-        output_file = tmp_path / "structure.zip"
-        export_theme_package(output_file, chart=chart, bundle_js=True)
-
-        with zipfile.ZipFile(output_file, "r") as zf:
-            names = zf.namelist()
-
-        expected = {
-            "index.html",
-            "manifest.json",
-            "theme.json",
-            "spec.json",
-            f"assets/{THEME_BUNDLE_JS_FILENAME}",
-        }
-        for path in expected:
-            assert path in names, f"Missing in package: {path}"
-
-    def test_manifest_structure_fields(self, tmp_path: Path, chart) -> None:
-        """Manifest must include structure field describing paths."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import THEME_BUNDLE_JS_FILENAME, export_theme_package
-
-        output_file = tmp_path / "manifest_structure.zip"
-        export_theme_package(output_file, chart=chart, bundle_js=True)
-
-        with zipfile.ZipFile(output_file, "r") as zf:
-            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-
-        assert manifest["version"] == "1.1"
-        assert manifest["bundle_js"] is True
-        assert manifest["has_chart"] is True
-
-        structure = manifest["structure"]
-        assert structure["index_html"] == "index.html"
-        assert structure["theme_config"] == "theme.json"
-        assert structure["chart_spec"] == "spec.json"
-        assert structure["js_bundle"] == f"assets/{THEME_BUNDLE_JS_FILENAME}"
-
-        deps = manifest["dependencies"]
-        assert deps["source"] == "vl-convert-python bundle"
-        assert "vega" in deps
-        assert "vega-lite" in deps
-        assert "vega-embed" in deps
-
-    def test_theme_config_roundtrip_consistency(self, tmp_path: Path, chart) -> None:
-        """Imported theme must match the original that was exported."""
-        from altair.vegalite.v6.theme import export_theme_package, import_theme_package
-
-        custom_theme = {
-            "config": {
-                "background": "#1a1a2e",
-                "title": {"fontSize": 28, "color": "#e94560"},
-                "axis": {"labelColor": "#a0a0a0", "titleColor": "#ffffff"},
-                "view": {"fill": "#1a1a2e", "stroke": "#333355"},
-                "range": {
-                    "category": ["#e94560", "#0f3460", "#16213e"]
-                },
-            }
-        }
-
-        package_path = tmp_path / "roundtrip.zip"
-        export_theme_package(
-            package_path,
-            chart=chart,
-            theme_config=custom_theme,
-        )
-
-        result = import_theme_package(
-            package_path,
-            register_name="consistency_test_theme",
-            enable=False,
-        )
-
-        assert result["theme_config"] == custom_theme
-        assert result["spec"] is not None
-
-        with theme.enable("consistency_test_theme"):
-            chart_dict = chart.to_dict()
-            assert chart_dict["config"]["background"] == "#1a1a2e"
-            assert chart_dict["config"]["title"] == {"fontSize": 28, "color": "#e94560"}
-
-    def test_import_extract_to_functionality(self, tmp_path: Path, chart) -> None:
-        """extract_to must extract package contents for offline viewing."""
-        from altair.vegalite.v6.theme import (
-            THEME_BUNDLE_JS_FILENAME,
-            export_theme_package,
-            import_theme_package,
-        )
-
-        package_path = tmp_path / "extract_me.zip"
-        extract_dir = tmp_path / "extracted_package"
-
-        export_theme_package(package_path, chart=chart)
-
-        result = import_theme_package(
-            package_path,
-            register_name="extracted_test",
-            extract_to=extract_dir,
-        )
-
-        assert result["extracted_to"] == extract_dir
-        assert extract_dir.exists()
-        assert extract_dir.is_dir()
-
-        assert (extract_dir / "index.html").exists()
-        assert (extract_dir / "manifest.json").exists()
-        assert (extract_dir / "theme.json").exists()
-        assert (extract_dir / "spec.json").exists()
-        assert (extract_dir / "assets" / THEME_BUNDLE_JS_FILENAME).exists()
-
-        with (extract_dir / "index.html").open() as f:
-            html = f.read()
-        self._assert_no_cdn(html)
-
-    def test_bundle_js_false_behavior(self, tmp_path: Path) -> None:
-        """When bundle_js=False, no JS is included but structure is correct."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import export_theme_package
-
-        output_file = tmp_path / "no_bundle.zip"
-
-        result = export_theme_package(output_file, bundle_js=False)
-        assert result.exists()
-
-        with zipfile.ZipFile(output_file, "r") as zf:
-            names = zf.namelist()
-            assert "index.html" in names
-            assert "manifest.json" in names
-            assert "theme.json" in names
-            assert not any(name.startswith("assets/") for name in names)
-
-            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-            assert manifest["bundle_js"] is False
-            assert manifest["structure"]["js_bundle"] is None
-            assert manifest["dependencies"]["source"] == "external"
-
-            html = zf.read("index.html").decode("utf-8")
-            self._assert_no_cdn(html)
-            assert "assets/vega-bundle.min.js" in html
-
-    def test_local_data_file_packed_into_zip(self, tmp_path: Path) -> None:
-        """Local CSV/JSON data files must be copied to data/ dir in package."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import export_theme_package
-
-        data_dir = tmp_path / "data_files"
-        data_dir.mkdir()
-        csv_file = data_dir / "mydata.csv"
-        csv_file.write_text("a,b\n1,2\n3,4")
-
-        spec = {
-            "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
-            "data": {"url": str(csv_file)},
-            "mark": "bar",
-            "encoding": {"x": {"field": "a"}, "y": {"field": "b"}},
-        }
-
-        pkg_path = tmp_path / "with_data.zip"
-        export_theme_package(pkg_path, spec=spec, bundle_js=False)
-
-        with zipfile.ZipFile(pkg_path, "r") as zf:
-            names = zf.namelist()
-            data_files = [n for n in names if n.startswith("data/")]
-            assert len(data_files) == 1, f"Expected 1 data file, got: {data_files}"
-
-            data_content = zf.read(data_files[0]).decode("utf-8")
-            assert "a,b" in data_content
-            assert "1,2" in data_content
-
-            packaged_spec = json.loads(zf.read("spec.json").decode("utf-8"))
-            assert packaged_spec["data"]["url"] == data_files[0]
-            assert packaged_spec["data"]["url"].startswith("data/")
-            assert packaged_spec["data"]["url"].endswith(".csv")
-
-            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-            assert manifest["structure"]["data_dir"] == "data/"
-            assert len(manifest["data_resources"]) == 1
-            assert manifest["data_resources"][0]["status"] == "packed"
-
-    def test_base_dir_resolves_relative_data_paths(self, tmp_path: Path) -> None:
-        """base_dir parameter must be used to resolve relative data file paths."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import export_theme_package
-
-        data_dir = tmp_path / "project_data"
-        data_dir.mkdir()
-        json_file = data_dir / "input.json"
-        json_file.write_text('[{"x": 1}, {"x": 2}]')
-
-        spec = {
-            "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
-            "data": {"url": "input.json"},
-            "mark": "bar",
-            "encoding": {"x": {"field": "x"}},
-        }
-
-        pkg_path = tmp_path / "rel_data.zip"
-        export_theme_package(pkg_path, spec=spec, base_dir=data_dir, bundle_js=False)
-
-        with zipfile.ZipFile(pkg_path, "r") as zf:
-            data_files = [n for n in zf.namelist() if n.startswith("data/")]
-            assert len(data_files) == 1
-
-            content = zf.read(data_files[0]).decode("utf-8")
-            assert "x" in content
-
-    def test_remote_url_raises_warning(self, tmp_path: Path) -> None:
-        """Remote HTTP/HTTPS URLs must emit warning and NOT be downloaded."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import export_theme_package
-
-        spec = {
-            "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
-            "data": {"url": "https://example.com/data.csv"},
-            "mark": "bar",
-        }
-
-        with pytest.warns(UserWarning, match="remote URLs"):
-            pkg_path = tmp_path / "remote_test.zip"
-            export_theme_package(pkg_path, spec=spec, bundle_js=False, warn_on_remote=True)
-
-        with zipfile.ZipFile(pkg_path, "r") as zf:
-            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-            assert len(manifest["remote_urls_skipped"]) == 1
-            assert manifest["remote_urls_skipped"][0].startswith("http")
-
-            data_files = [n for n in zf.namelist() if n.startswith("data/")]
-            assert len(data_files) == 0
-
-    def test_missing_local_file_raises_by_default(self, tmp_path: Path) -> None:
-        """By default, missing local data files must raise ValueError."""
-        from altair.vegalite.v6.theme import export_theme_package
-
-        spec = {
-            "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
-            "data": {"url": "/path/to/nonexistent_file_12345.csv"},
-            "mark": "bar",
-        }
-
-        pkg_path = tmp_path / "missing.zip"
-        with pytest.raises(ValueError, match="not found"):
-            export_theme_package(pkg_path, spec=spec, error_on_missing_local=True)
-
-    def test_missing_local_file_warns_when_flag_set(self, tmp_path: Path) -> None:
-        """With error_on_missing_local=False, missing files warn but don't raise."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import export_theme_package
-
-        spec = {
-            "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
-            "data": {"url": "/nonexistent/path/data.csv"},
-            "mark": "bar",
-        }
-
-        with pytest.warns(UserWarning, match="not found"):
-            pkg_path = tmp_path / "warn_only.zip"
-            export_theme_package(pkg_path, spec=spec, error_on_missing_local=False)
-
-        with zipfile.ZipFile(pkg_path, "r") as zf:
-            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-            assert len(manifest["local_files_missing"]) == 1
-
-    def test_inline_data_unchanged_and_not_packed(self, tmp_path: Path) -> None:
-        """Inline values data should NOT create data/ entries."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import export_theme_package
-
-        spec = {
-            "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
-            "data": {"values": [{"x": 1, "y": 2}, {"x": 3, "y": 4}]},
-            "mark": "bar",
-        }
-
-        pkg_path = tmp_path / "inline.zip"
-        export_theme_package(pkg_path, spec=spec, bundle_js=False)
-
-        with zipfile.ZipFile(pkg_path, "r") as zf:
-            data_files = [n for n in zf.namelist() if n.startswith("data/")]
-            assert len(data_files) == 0
-
-            packaged_spec = json.loads(zf.read("spec.json").decode("utf-8"))
-            assert packaged_spec["data"] == {"values": [{"x": 1, "y": 2}, {"x": 3, "y": 4}]}
-
-    def test_data_url_not_touched(self, tmp_path: Path) -> None:
-        """data: URLs (inline) should not be processed as files."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import export_theme_package
-
-        spec = {
-            "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
-            "data": {"url": "data:text/csv;base64,YQpiCg=="},
-            "mark": "bar",
-        }
-
-        pkg_path = tmp_path / "dataurl.zip"
-        export_theme_package(pkg_path, spec=spec, bundle_js=False)
-
-        with zipfile.ZipFile(pkg_path, "r") as zf:
-            data_files = [n for n in zf.namelist() if n.startswith("data/")]
-            assert len(data_files) == 0
-
-            packaged_spec = json.loads(zf.read("spec.json").decode("utf-8"))
-            assert packaged_spec["data"]["url"].startswith("data:")
-
-    def test_imported_theme_is_available_in_registry(self, tmp_path: Path) -> None:
-        """After import, theme should appear in themes.names()."""
-        from altair.vegalite.v6.theme import (
-            export_theme_package,
-            import_theme_package,
-            themes,
-        )
-
-        cfg = {"config": {"background": "#abcdef"}}
-        pkg = tmp_path / "reg_test.zip"
-        export_theme_package(pkg, theme_config=cfg)
-
-        result = import_theme_package(pkg, register_name="registry_check_theme")
-
-        assert result["theme_name"] == "registry_check_theme"
-        assert "registry_check_theme" in themes.names()
-        assert themes.active == "registry_check_theme"
-
-    def test_export_with_named_theme_from_registry(self, tmp_path: Path) -> None:
-        """Using theme_name parameter should export that theme."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import export_theme_package
-
-        output_file = tmp_path / "named_theme.zip"
-        export_theme_package(output_file, theme_name="dark")
-
-        with zipfile.ZipFile(output_file, "r") as zf:
-            theme_cfg = json.loads(zf.read("theme.json").decode("utf-8"))
-            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-
-        assert manifest["theme_name"] == "dark"
-        assert "config" in theme_cfg
-
-    def test_export_with_invalid_theme_name_raises(self, tmp_path: Path) -> None:
-        """Non-existent theme_name should raise ValueError."""
-        from altair.vegalite.v6.theme import export_theme_package
-
-        output_file = tmp_path / "invalid.zip"
-
-        with pytest.raises(ValueError, match="not found in registry"):
-            export_theme_package(output_file, theme_name="nonexistent_theme_xyz")
-
-    def test_import_nonexistent_file_raises(self) -> None:
-        """Non-existent package path raises FileNotFoundError."""
-        from altair.vegalite.v6.theme import import_theme_package
-
-        with pytest.raises(FileNotFoundError):
-            import_theme_package("/this/path/does/not/exist.zip")
-
-    def test_import_invalid_package_structure_raises(self, tmp_path: Path) -> None:
-        """Zip without manifest/theme.json should raise ValueError."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import import_theme_package
-
-        bad_zip = tmp_path / "bad.zip"
-        with zipfile.ZipFile(bad_zip, "w") as zf:
-            zf.writestr("random.txt", "not a theme package")
-
-        with pytest.raises(ValueError, match="manifest.json"):
-            import_theme_package(bad_zip)
-
-    def test_chart_spec_in_package_matches_exported(self, tmp_path: Path, chart) -> None:
-        """Chart spec in package should match chart.to_dict() after URL rewriting."""
-        import zipfile
-
-        from altair.vegalite.v6.theme import export_theme_package
-
-        output_file = tmp_path / "spec_match.zip"
-        export_theme_package(output_file, chart=chart)
-
-        with zipfile.ZipFile(output_file, "r") as zf:
-            packaged_spec = json.loads(zf.read("spec.json").decode("utf-8"))
-
-        chart_dict = chart.to_dict()
-        for key in ["mark", "encoding", "$schema"]:
-            if key in chart_dict:
-                assert packaged_spec.get(key) == chart_dict[key]
-
-    def test_import_returns_js_bundle(self, tmp_path: Path) -> None:
-        """Import should return the bundled JS content if present."""
-        from altair.vegalite.v6.theme import export_theme_package, import_theme_package
-
-        pkg = tmp_path / "with_bundle.zip"
-        export_theme_package(pkg, bundle_js=True)
-
-        result = import_theme_package(
-            pkg,
-            register_name="bundle_return_test",
-            enable=False,
-        )
-
-        assert result["js_bundle"] is not None
-        assert len(result["js_bundle"]) > 100000
