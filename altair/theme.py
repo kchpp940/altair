@@ -77,7 +77,11 @@ from altair.vegalite.v6.schema._config import (
     ViewBackgroundKwds,
     ViewConfigKwds,
 )
-from altair.vegalite.v6.theme import themes as _themes
+from altair.vegalite.v6.theme import (
+    export_theme_package as _export_theme_package,
+    import_theme_package as _import_theme_package,
+    themes as _themes,
+)
 
 if TYPE_CHECKING:
     import sys
@@ -164,12 +168,17 @@ __all__ = [
     "ViewConfigKwds",
     "active",
     "enable",
+    "export_theme_package",
     "get",
+    "import_theme_package",
     "names",
     "options",
     "register",
     "unregister",
 ]
+
+export_theme_package = _export_theme_package
+import_theme_package = _import_theme_package
 
 
 def register(
