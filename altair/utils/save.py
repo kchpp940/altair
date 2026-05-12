@@ -29,17 +29,19 @@ def write_file_or_filename(
         fp.write(content)
 
 
-def _resolve_format(
+def set_inspect_format_argument(
     format: str | None, fp: str | Path | IO[Any], inline: bool
 ) -> str:
-    """Resolve the format argument, inferring from file extension if not provided."""
+    """Inspect the format argument in the save function."""
     if format is None:
         if isinstance(fp, (str, pathlib.Path)):
             format = pathlib.Path(fp).suffix.lstrip(".")
         else:
-            raise ValueError(
-                "must specify file format: ['png', 'svg', 'pdf', 'html', 'json', 'vega']"
+            msg = (
+                "must specify file format: "
+                "['png', 'svg', 'pdf', 'html', 'json', 'vega']"
             )
+            raise ValueError(msg)
 
     if format != "html" and inline:
         warnings.warn("inline argument ignored for non HTML formats.", stacklevel=1)
@@ -47,13 +49,13 @@ def _resolve_format(
     return format
 
 
-def _validate_mode(
+def set_inspect_mode_argument(
     mode: Literal["vega-lite"] | None,
     embed_options: dict[str, Any],
     spec: dict[str, Any],
     vegalite_version: str | None,
 ) -> Literal["vega-lite"]:
-    """Validate and resolve the mode argument."""
+    """Inspect the mode argument in the save function."""
     if mode is None:
         if "mode" in embed_options:
             mode = embed_options["mode"]
@@ -63,66 +65,19 @@ def _validate_mode(
             mode = "vega-lite"
 
     if mode != "vega-lite":
-        raise ValueError(f"mode must be 'vega-lite', not '{mode}'")
+        msg = f"mode must be 'vega-lite', not '{mode}'"
+        raise ValueError(msg)
 
     if mode == "vega-lite" and vegalite_version is None:
-        raise ValueError("must specify vega-lite version")
+        msg = "must specify vega-lite version"
+        raise ValueError(msg)
 
     return mode
 
 
-def _get_output_mode(format: str) -> Literal["text", "binary"]:
-    """Determine whether the output format requires text or binary mode."""
-    if format in {"png", "pdf"}:
-        return "binary"
-    return "text"
-
-
-def _handle_json_format(
+def _save_mimebundle_format(
     spec: dict[str, Any],
-    fp: str | Path | IO[Any],
-    json_kwds: dict[str, Any],
-    encoding: str,
-) -> None:
-    """Save chart as JSON (Vega-Lite spec)."""
-    json_spec = json.dumps(spec, **json_kwds)
-    write_file_or_filename(fp, json_spec, mode="w", encoding=encoding)
-
-
-def _handle_html_format(
-    spec: dict[str, Any],
-    fp: str | Path | IO[Any],
-    inner_mode: Literal["vega-lite"],
-    vega_version: str | None,
-    vegalite_version: str | None,
-    vegaembed_version: str | None,
-    embed_options: dict[str, Any] | None,
-    json_kwds: dict[str, Any],
-    encoding: str,
-    inline: bool,
-    **kwargs: Any,
-) -> None:
-    """Save chart as HTML with inline or CDN JavaScript libraries."""
-    if inline:
-        kwargs["template"] = "inline"
-    
-    mb_result = spec_to_mimebundle(
-        spec=spec,
-        format="html",
-        mode=inner_mode,
-        vega_version=vega_version,
-        vegalite_version=vegalite_version,
-        vegaembed_version=vegaembed_version,
-        embed_options=embed_options,
-        json_kwds=json_kwds,
-        **kwargs,
-    )
-    write_file_or_filename(fp, mb_result["text/html"], mode="w", encoding=encoding)
-
-
-def _handle_image_format(
-    spec: dict[str, Any],
-    format: Literal["png", "svg", "pdf", "vega"],
+    format: Literal["html", "png", "svg", "pdf", "vega"],
     fp: str | Path | IO[Any],
     inner_mode: Literal["vega-lite"],
     vega_version: str | None,
@@ -133,51 +88,84 @@ def _handle_image_format(
     encoding: str,
     scale_factor: float,
     engine: Literal["vl-convert"] | None,
+    inline: bool,
     **kwargs: Any,
 ) -> None:
-    """Save chart as PNG, SVG, PDF, or compiled Vega spec using vl-convert."""
-    mb_result = spec_to_mimebundle(
-        spec=spec,
-        format=format,
-        mode=inner_mode,
-        vega_version=vega_version,
-        vegalite_version=vegalite_version,
-        vegaembed_version=vegaembed_version,
-        embed_options=embed_options,
-        scale_factor=scale_factor,
-        engine=engine,
-        **kwargs,
-    )
-
-    if format == "png":
-        # PNG returns a tuple of (data, metadata)
-        write_file_or_filename(fp, mb_result[0]["image/png"], mode="wb")
+    """Save chart using spec_to_mimebundle for formats that require it."""
+    if format == "html":
+        if inline:
+            kwargs["template"] = "inline"
+        mb_result: dict[str, str] = spec_to_mimebundle(
+            spec=spec,
+            format=format,
+            mode=inner_mode,
+            vega_version=vega_version,
+            vegalite_version=vegalite_version,
+            vegaembed_version=vegaembed_version,
+            embed_options=embed_options,
+            json_kwds=json_kwds,
+            **kwargs,
+        )
+        write_file_or_filename(fp, mb_result["text/html"], mode="w", encoding=encoding)
+    elif format == "png":
+        mb_result_png: tuple[dict[str, Any], dict[str, Any]] = spec_to_mimebundle(
+            spec=spec,
+            format=format,
+            mode=inner_mode,
+            vega_version=vega_version,
+            vegalite_version=vegalite_version,
+            vegaembed_version=vegaembed_version,
+            embed_options=embed_options,
+            scale_factor=scale_factor,
+            engine=engine,
+            **kwargs,
+        )
+        write_file_or_filename(fp, mb_result_png[0]["image/png"], mode="wb")
     elif format == "svg":
+        mb_result = spec_to_mimebundle(
+            spec=spec,
+            format=format,
+            mode=inner_mode,
+            vega_version=vega_version,
+            vegalite_version=vegalite_version,
+            vegaembed_version=vegaembed_version,
+            embed_options=embed_options,
+            scale_factor=scale_factor,
+            engine=engine,
+            **kwargs,
+        )
         write_file_or_filename(
             fp, mb_result["image/svg+xml"], mode="w", encoding=encoding
         )
     elif format == "pdf":
+        mb_result = spec_to_mimebundle(
+            spec=spec,
+            format=format,
+            mode=inner_mode,
+            vega_version=vega_version,
+            vegalite_version=vegalite_version,
+            vegaembed_version=vegaembed_version,
+            embed_options=embed_options,
+            scale_factor=scale_factor,
+            engine=engine,
+            **kwargs,
+        )
         write_file_or_filename(fp, mb_result["application/pdf"], mode="wb")
-    elif format == "vega":
-        json_spec = json.dumps(
-            mb_result["application/vnd.vega.v6+json"], **json_kwds
+    else:  # vega
+        mb_result = spec_to_mimebundle(
+            spec=spec,
+            format=format,
+            mode=inner_mode,
+            vega_version=vega_version,
+            vegalite_version=vegalite_version,
+            vegaembed_version=vegaembed_version,
+            embed_options=embed_options,
+            scale_factor=scale_factor,
+            engine=engine,
+            **kwargs,
         )
+        json_spec = json.dumps(mb_result["application/vnd.vega.v6+json"], **json_kwds)
         write_file_or_filename(fp, json_spec, mode="w", encoding=encoding)
-
-
-def _validate_and_resolve_kwargs(
-    kwargs: dict[str, Any],
-) -> tuple[str, dict[str, Any]]:
-    """Validate and preprocess kwargs passed to save(), handling deprecations."""
-    if _ := kwargs.pop("webdriver", None):
-        deprecated_warn(
-            "The webdriver argument is not relevant for the new vl-convert engine which replaced altair_saver. "
-            "The argument will be removed in a future release.",
-            version="5.0.0",
-        )
-    
-    encoding = kwargs.get("encoding", "utf-8")
-    return encoding, kwargs
 
 
 def save(
@@ -238,35 +226,29 @@ def save(
     **kwargs :
         additional kwargs passed to spec_to_mimebundle.
     """
-    encoding, kwargs = _validate_and_resolve_kwargs(kwargs)
+    if _ := kwargs.pop("webdriver", None):
+        deprecated_warn(
+            "The webdriver argument is not relevant for the new vl-convert engine which replaced altair_saver. "
+            "The argument will be removed in a future release.",
+            version="5.0.0",
+        )
+
     json_kwds = json_kwds or {}
-    format = _resolve_format(format, fp, inline)
+    encoding = kwargs.get("encoding", "utf-8")
+    format = set_inspect_format_argument(format, fp, inline)  # type: ignore
 
     def perform_save() -> None:
         spec = chart.to_dict(context={"pre_transform": False})
 
-        inner_mode = _validate_mode(
+        inner_mode = set_inspect_mode_argument(
             mode, embed_options or {}, spec, vegalite_version
         )
 
         if format == "json":
-            _handle_json_format(spec, fp, json_kwds, encoding)
-        elif format == "html":
-            _handle_html_format(
-                spec=spec,
-                fp=fp,
-                inner_mode=inner_mode,
-                vega_version=vega_version,
-                vegalite_version=vegalite_version,
-                vegaembed_version=vegaembed_version,
-                embed_options=embed_options,
-                json_kwds=json_kwds,
-                encoding=encoding,
-                inline=inline,
-                **kwargs,
-            )
-        elif format in {"png", "svg", "pdf", "vega"}:
-            _handle_image_format(
+            json_spec = json.dumps(spec, **json_kwds)
+            write_file_or_filename(fp, json_spec, mode="w", encoding=encoding)
+        elif format in {"html", "png", "svg", "pdf", "vega"}:
+            _save_mimebundle_format(
                 spec=spec,
                 format=format,
                 fp=fp,
@@ -279,14 +261,24 @@ def save(
                 encoding=encoding,
                 scale_factor=scale_factor,
                 engine=engine,
+                inline=inline,
                 **kwargs,
             )
         else:
-            raise ValueError(f"Unsupported format: '{format}'")
+            msg = f"Unsupported format: '{format}'"
+            raise ValueError(msg)
 
     if using_vegafusion():
+        # When the vegafusion data transformer is enabled, transforms will be
+        # evaluated during save and the resulting data will be included in the
+        # vega specification that is saved.
         with data_transformers.disable_max_rows():
             perform_save()
     else:
+        # Temporarily turn off any data transformers so that all data is inlined
+        # when calling chart.to_dict. This is relevant for vl-convert which cannot access
+        # local json files which could be created by a json data transformer. Furthermore,
+        # we don't exit the with statement until this function completed due to the issue
+        # described at https://github.com/vega/vl-convert/issues/31
         with data_transformers.enable("default"), data_transformers.disable_max_rows():
             perform_save()

@@ -19,6 +19,7 @@ import narwhals.stable.v1 as nw
 from altair import theme, utils
 from altair.expr import core as _expr_core
 from altair.utils import Optional, SchemaBase, Undefined
+from altair.utils.core import merge_theme_and_chart_spec
 from altair.utils.data_quality import (
     DataQualityChecker,
     DataQualityReport,
@@ -2126,7 +2127,8 @@ class TopLevelMixin(mixins.ConfigMethodMixin):
                 vegalite_spec["$schema"] = SCHEMA_URL
 
             if func := theme.get():
-                vegalite_spec = utils.update_nested(func(), vegalite_spec, copy=True)
+                theme_config = func()
+                vegalite_spec = merge_theme_and_chart_spec(theme_config, vegalite_spec)
             else:
                 msg = (
                     f"Expected a theme to be set but got {None!r}.\n"

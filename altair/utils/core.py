@@ -1592,6 +1592,92 @@ def update_nested(
     return original
 
 
+def merge_theme_and_chart_spec(
+    theme_config: dict[str, Any],
+    chart_spec: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Merge theme configuration with chart specification.
+
+    This function implements a clear priority rule:
+    - Theme configuration provides defaults (lower priority)
+    - Chart specification explicitly set properties override theme (higher priority)
+
+    For nested properties like 'config', we perform a deep merge where:
+    - Properties in both theme and chart_spec: chart_spec value wins
+    - Properties only in theme: kept as defaults
+    - Properties only in chart_spec: added
+
+    Parameters
+    ----------
+    theme_config : dict
+        The theme configuration dictionary from the active theme
+    chart_spec : dict
+        The chart specification dictionary from to_dict()
+
+    Returns
+    -------
+    dict
+        The merged specification with proper priority applied
+
+    Examples
+    --------
+    >>> theme = {"width": 500, "config": {"axis": {"labelFontSize": 14}}}
+    >>> chart = {"width": 800, "config": {"axis": {"titleFontSize": 16}}}
+    >>> merge_theme_and_chart_spec(theme, chart)
+    {'width': 800, 'config': {'axis': {'labelFontSize': 14, 'titleFontSize': 16}}}
+    """
+    if not theme_config:
+        return chart_spec
+    if not chart_spec:
+        return deepcopy(theme_config)
+
+    result: dict[str, Any] = deepcopy(theme_config)
+
+    for key, value in chart_spec.items():
+        if key == "config":
+            result[key] = _deep_merge_config(result.get(key, {}), value)
+        else:
+            result[key] = value
+
+    return result
+
+
+def _deep_merge_config(
+    base_config: dict[str, Any],
+    override_config: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Deep merge two config dictionaries.
+
+    Rules:
+    - override_config values take precedence over base_config
+    - For nested dicts, merge recursively
+    - For non-dict values, override_config wins if present
+
+    Parameters
+    ----------
+    base_config : dict
+        The base configuration (lower priority, e.g., theme)
+    override_config : dict
+        The override configuration (higher priority, e.g., chart-level config)
+
+    Returns
+    -------
+    dict
+        The deeply merged configuration
+    """
+    result: dict[str, Any] = deepcopy(base_config)
+
+    for key, value in override_config.items():
+        if key in result and isinstance(value, Mapping) and isinstance(result[key], Mapping):
+            result[key] = _deep_merge_config(result[key], value)
+        else:
+            result[key] = value
+
+    return result
+
+
 def display_traceback(in_ipython: bool = True):
     exc_info = sys.exc_info()
 

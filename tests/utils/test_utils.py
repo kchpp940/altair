@@ -1163,3 +1163,216 @@ class TestDateInferenceMetadata:
         assert meta_dict['matched_patterns'] == []
         assert meta_dict['confidence_score'] is None
         assert meta_dict['notes'] is None
+
+
+class TestMergeThemeAndChartSpec:
+    """Tests for the merge_theme_and_chart_spec function."""
+
+    def test_chart_spec_overrides_theme_top_level(self):
+        """Test that chart-level top-level properties override theme defaults."""
+        from altair.utils.core import merge_theme_and_chart_spec
+
+        theme_config = {"width": 500, "height": 400, "background": "#ffffff"}
+        chart_spec = {"width": 800, "height": 600}
+
+        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+
+        assert result["width"] == 800
+        assert result["height"] == 600
+        assert result["background"] == "#ffffff"
+
+    def test_config_deep_merge(self):
+        """Test that config objects are deeply merged, not replaced."""
+        from altair.utils.core import merge_theme_and_chart_spec
+
+        theme_config = {
+            "config": {
+                "view": {"continuousWidth": 300, "continuousHeight": 300},
+                "axis": {"labelFontSize": 14, "titleFontSize": 16},
+                "legend": {"labelFontSize": 12},
+            }
+        }
+        chart_spec = {
+            "config": {
+                "axis": {"labelFontSize": 18, "titleColor": "blue"},
+                "title": {"fontSize": 24},
+            }
+        }
+
+        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+
+        assert result["config"]["view"] == {"continuousWidth": 300, "continuousHeight": 300}
+        assert result["config"]["axis"] == {
+            "labelFontSize": 18,
+            "titleFontSize": 16,
+            "titleColor": "blue",
+        }
+        assert result["config"]["legend"] == {"labelFontSize": 12}
+        assert result["config"]["title"] == {"fontSize": 24}
+
+    def test_empty_theme_config(self):
+        """Test with empty theme config."""
+        from altair.utils.core import merge_theme_and_chart_spec
+
+        theme_config = {}
+        chart_spec = {"width": 500, "config": {"axis": {"labelFontSize": 14}}}
+
+        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+
+        assert result == chart_spec
+
+    def test_empty_chart_spec(self):
+        """Test with empty chart spec."""
+        from altair.utils.core import merge_theme_and_chart_spec
+
+        theme_config = {"width": 500, "height": 400}
+        chart_spec = {}
+
+        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+
+        assert result == theme_config
+        assert result is not theme_config
+
+    def test_nested_config_deep_merge(self):
+        """Test deeply nested config properties are merged correctly."""
+        from altair.utils.core import merge_theme_and_chart_spec
+
+        theme_config = {
+            "config": {
+                "header": {
+                    "titleFontSize": 14,
+                    "labelFontSize": 12,
+                    "titleFontWeight": "bold",
+                }
+            }
+        }
+        chart_spec = {
+            "config": {
+                "header": {
+                    "titleFontSize": 16,
+                    "titleColor": "red",
+                }
+            }
+        }
+
+        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+
+        assert result["config"]["header"] == {
+            "titleFontSize": 16,
+            "labelFontSize": 12,
+            "titleFontWeight": "bold",
+            "titleColor": "red",
+        }
+
+    def test_non_map_values_override(self):
+        """Test that non-dict values override completely."""
+        from altair.utils.core import merge_theme_and_chart_spec
+
+        theme_config = {"config": {"background": "white", "font": "Arial"}}
+        chart_spec = {"config": {"background": "transparent"}}
+
+        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+
+        assert result["config"]["background"] == "transparent"
+        assert result["config"]["font"] == "Arial"
+
+    def test_usermeta_preserved(self):
+        """Test that usermeta from both theme and chart are preserved."""
+        from altair.utils.core import merge_theme_and_chart_spec
+
+        theme_config = {"usermeta": {"embedOptions": {"theme": "dark"}}}
+        chart_spec = {"usermeta": {"custom_key": "custom_value"}}
+
+        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+
+        assert result["usermeta"] == {"custom_key": "custom_value"}
+
+
+class TestDeepMergeConfig:
+    """Tests for the _deep_merge_config function."""
+
+    def test_basic_merge(self):
+        """Test basic merge of two config dicts."""
+        from altair.utils.core import _deep_merge_config
+
+        base = {"a": 1, "b": 2}
+        override = {"b": 3, "c": 4}
+
+        result = _deep_merge_config(base, override)
+
+        assert result == {"a": 1, "b": 3, "c": 4}
+
+    def test_nested_merge(self):
+        """Test nested dict merge."""
+        from altair.utils.core import _deep_merge_config
+
+        base = {"outer": {"inner1": 1, "inner2": 2}}
+        override = {"outer": {"inner2": 5, "inner3": 6}}
+
+        result = _deep_merge_config(base, override)
+
+        assert result == {"outer": {"inner1": 1, "inner2": 5, "inner3": 6}}
+
+    def test_override_replaces_non_dict(self):
+        """Test that override replaces non-dict values even if base is dict."""
+        from altair.utils.core import _deep_merge_config
+
+        base = {"key": {"nested": "value"}}
+        override = {"key": "simple_value"}
+
+        result = _deep_merge_config(base, override)
+
+        assert result == {"key": "simple_value"}
+
+    def test_deeply_nested(self):
+        """Test multiple levels of nesting."""
+        from altair.utils.core import _deep_merge_config
+
+        base = {
+            "level1": {
+                "level2": {
+                    "level3": {"value": 1, "preserved": "yes"},
+                    "other": "preserved",
+                }
+            }
+        }
+        override = {
+            "level1": {
+                "level2": {
+                    "level3": {"value": 2, "new": "added"},
+                }
+            }
+        }
+
+        result = _deep_merge_config(base, override)
+
+        assert result == {
+            "level1": {
+                "level2": {
+                    "level3": {"value": 2, "preserved": "yes", "new": "added"},
+                    "other": "preserved",
+                }
+            }
+        }
+
+    def test_empty_override(self):
+        """Test with empty override dict."""
+        from altair.utils.core import _deep_merge_config
+
+        base = {"a": 1, "b": 2}
+        override = {}
+
+        result = _deep_merge_config(base, override)
+
+        assert result == {"a": 1, "b": 2}
+
+    def test_empty_base(self):
+        """Test with empty base dict."""
+        from altair.utils.core import _deep_merge_config
+
+        base = {}
+        override = {"a": 1, "b": 2}
+
+        result = _deep_merge_config(base, override)
+
+        assert result == {"a": 1, "b": 2}

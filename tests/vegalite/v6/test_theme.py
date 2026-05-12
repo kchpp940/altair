@@ -1210,3 +1210,353 @@ def test_vendored_vega_themes_json(
         content = json.load(f)
 
     assert is_vega_theme_all(content, theme_name_keys, config_keys)
+
+
+class TestThemeConfigPriority:
+    """Integration tests for theme and chart config priority rules."""
+
+    @pytest.fixture
+    def reset_theme(self):
+        """Fixture to reset theme to default after each test."""
+        original_active = theme.active
+        try:
+            yield
+        finally:
+            theme.enable(original_active)
+            for test_theme_name in [
+                "test_theme_priority",
+                "test_theme_width_height",
+                "test_theme_config_merge",
+                "test_theme_explicit_override",
+            ]:
+                if test_theme_name in theme.names():
+                    theme.unregister(test_theme_name)
+
+    def test_default_theme_applies_view_config(self, chart: alt.Chart, reset_theme) -> None:
+        """Test that default theme applies view configuration."""
+        theme.enable("default")
+        spec = chart.to_dict()
+
+        assert "config" in spec
+        assert "view" in spec["config"]
+        assert spec["config"]["view"]["continuousWidth"] == 300
+        assert spec["config"]["view"]["continuousHeight"] == 300
+
+    def test_custom_theme_overrides_default(self, chart: alt.Chart, reset_theme) -> None:
+        """Test that custom registered theme overrides default theme."""
+
+        @theme.register("test_theme_priority", enable=True)
+        def test_theme() -> ThemeConfig:
+            return {
+                "config": {
+                    "view": {"continuousWidth": 400, "continuousHeight": 350},
+                    "axis": {"labelFontSize": 14},
+                }
+            }
+
+        spec = chart.to_dict()
+
+        assert spec["config"]["view"]["continuousWidth"] == 400
+        assert spec["config"]["view"]["continuousHeight"] == 350
+        assert spec["config"]["axis"]["labelFontSize"] == 14
+
+    def test_custom_theme_top_level_props(self, reset_theme) -> None:
+        """Test that custom theme's top-level props (width, height) are applied."""
+
+        @theme.register("test_theme_width_height", enable=True)
+        def test_theme() -> ThemeConfig:
+            return {"width": 500, "height": 400, "background": "#f0f0f0"}
+
+        chart = alt.Chart("data.csv").mark_bar().encode(x="x:Q")
+        spec = chart.to_dict()
+
+        assert spec["width"] == 500
+        assert spec["height"] == 400
+        assert spec["background"] == "#f0f0f0"
+
+    def test_chart_explicit_props_override_theme(self, reset_theme) -> None:
+        """Test that explicit chart properties override theme defaults."""
+
+        @theme.register("test_theme_width_height", enable=True)
+        def test_theme() -> ThemeConfig:
+            return {"width": 500, "height": 400, "background": "#f0f0f0"}
+
+        chart = alt.Chart("data.csv", width=800, height=600).mark_bar().encode(x="x:Q")
+        spec = chart.to_dict()
+
+        assert spec["width"] == 800
+        assert spec["height"] == 600
+        assert spec["background"] == "#f0f0f0"
+
+    def test_configure_methods_override_theme(self, reset_theme) -> None:
+        """Test that configure_* method calls override theme config."""
+
+        @theme.register("test_theme_config_merge", enable=True)
+        def test_theme() -> ThemeConfig:
+            return {
+                "config": {
+                    "axis": {"labelFontSize": 14, "titleFontSize": 16, "grid": True},
+                    "view": {"stroke": "red", "continuousWidth": 500},
+                    "title": {"fontSize": 20},
+                }
+            }
+
+        chart = (
+            alt.Chart("data.csv")
+            .mark_bar()
+            .encode(x="x:Q")
+            .configure_axis(labelFontSize=18, titleColor="blue")
+            .configure_view(fill="white")
+        )
+        spec = chart.to_dict()
+
+        assert spec["config"]["axis"]["labelFontSize"] == 18
+        assert spec["config"]["axis"]["titleFontSize"] == 16
+        assert spec["config"]["axis"]["titleColor"] == "blue"
+        assert spec["config"]["axis"]["grid"] is True
+        assert spec["config"]["view"]["stroke"] == "red"
+        assert spec["config"]["view"]["fill"] == "white"
+        assert spec["config"]["view"]["continuousWidth"] == 500
+        assert spec["config"]["title"]["fontSize"] == 20
+
+    def test_temporary_theme_context_manager(self, chart: alt.Chart, reset_theme) -> None:
+        """Test that theme.enable() context manager works correctly."""
+        theme.enable("default")
+
+        @theme.register("test_theme_explicit_override", enable=False)
+        def test_theme() -> ThemeConfig:
+            return {
+                "width": 600,
+                "height": 500,
+                "config": {"axis": {"labelFontSize": 16}},
+            }
+
+        default_spec = chart.to_dict()
+        assert "width" not in default_spec
+
+        with theme.enable("test_theme_explicit_override"):
+            temp_spec = chart.to_dict()
+            assert temp_spec["width"] == 600
+            assert temp_spec["height"] == 500
+            assert temp_spec["config"]["axis"]["labelFontSize"] == 16
+
+        after_context_spec = chart.to_dict()
+        assert "width" not in after_context_spec
+
+    def test_explicit_chart_config_in_temp_theme(self, reset_theme) -> None:
+        """Test explicit chart config with temporary enabled theme."""
+
+        @theme.register("test_theme_explicit_override", enable=False)
+        def test_theme() -> ThemeConfig:
+            return {
+                "width": 500,
+                "height": 400,
+                "config": {
+                    "axis": {"labelFontSize": 14, "titleFontSize": 16},
+                    "view": {"continuousWidth": 500},
+                },
+            }
+
+        with theme.enable("test_theme_explicit_override"):
+            chart = (
+                alt.Chart("data.csv", width=800)
+                .mark_bar()
+                .encode(x="x:Q")
+                .configure_axis(labelFontSize=18)
+            )
+            spec = chart.to_dict()
+
+        assert spec["width"] == 800
+        assert spec["height"] == 400
+        assert spec["config"]["axis"]["labelFontSize"] == 18
+        assert spec["config"]["axis"]["titleFontSize"] == 16
+        assert spec["config"]["view"]["continuousWidth"] == 500
+
+    def test_all_priority_levels_combined(self, reset_theme) -> None:
+        """
+        Test all priority levels combined:
+        1. Default theme (lowest)
+        2. Custom global theme
+        3. Chart-level explicit properties (highest)
+        """
+
+        @theme.register("test_theme_priority", enable=True)
+        def global_theme() -> ThemeConfig:
+            return {
+                "width": 500,
+                "height": 500,
+                "background": "white",
+                "config": {
+                    "view": {
+                        "continuousWidth": 400,
+                        "continuousHeight": 400,
+                        "stroke": "gray",
+                    },
+                    "axis": {"labelFontSize": 12, "titleFontSize": 14, "grid": True},
+                    "title": {"fontSize": 20, "color": "black"},
+                },
+            }
+
+        chart = (
+            alt.Chart("data.csv", width=900)
+            .mark_bar()
+            .encode(x="x:Q")
+            .configure_axis(labelFontSize=16, titleColor="red")
+            .configure_title(fontSize=24)
+        )
+        spec = chart.to_dict()
+
+        assert spec["width"] == 900
+        assert spec["height"] == 500
+        assert spec["background"] == "white"
+        assert spec["config"]["view"]["continuousWidth"] == 400
+        assert spec["config"]["view"]["continuousHeight"] == 400
+        assert spec["config"]["view"]["stroke"] == "gray"
+        assert spec["config"]["axis"]["labelFontSize"] == 16
+        assert spec["config"]["axis"]["titleFontSize"] == 14
+        assert spec["config"]["axis"]["titleColor"] == "red"
+        assert spec["config"]["axis"]["grid"] is True
+        assert spec["config"]["title"]["fontSize"] == 24
+        assert spec["config"]["title"]["color"] == "black"
+
+    def test_opaque_theme_background(self, chart: alt.Chart, reset_theme) -> None:
+        """Test that opaque theme sets white background."""
+        with theme.enable("opaque"):
+            spec = chart.to_dict()
+
+        assert spec["config"]["background"] == "white"
+        assert spec["config"]["view"]["continuousWidth"] == 300
+
+    def test_vega_theme_merge(self, chart: alt.Chart, reset_theme) -> None:
+        """Test Vega theme with additional chart-level config."""
+        with theme.enable("dark"):
+            chart_with_config = chart.configure_axis(
+                labelFontSize=18,
+            )
+            spec = chart_with_config.to_dict()
+
+        assert spec["config"]["axis"]["labelFontSize"] == 18
+        assert "domainColor" in spec["config"]["axis"]
+
+    def test_layered_chart_theme_merge(self, reset_theme) -> None:
+        """Test that theme works with layered charts."""
+
+        @theme.register("test_theme_config_merge", enable=True)
+        def test_theme() -> ThemeConfig:
+            return {
+                "width": 600,
+                "height": 400,
+                "config": {
+                    "view": {"continuousWidth": 500},
+                    "axis": {"labelFontSize": 14},
+                },
+            }
+
+        base = alt.Chart("data.csv")
+        layer = base.mark_line().encode(x="x:Q", y="y1:Q") + base.mark_point().encode(
+            x="x:Q", y="y2:Q"
+        )
+        spec = layer.to_dict()
+
+        assert spec["width"] == 600
+        assert spec["height"] == 400
+        assert spec["config"]["axis"]["labelFontSize"] == 14
+
+
+class TestThemeSavePipeline:
+    """Integration tests for theme + chart config + save pipeline."""
+
+    @pytest.fixture
+    def reset_theme(self):
+        """Fixture to reset theme to default after each test."""
+        original_active = theme.active
+        try:
+            yield
+        finally:
+            theme.enable(original_active)
+            if "test_save_theme" in theme.names():
+                theme.unregister("test_save_theme")
+
+    def test_save_json_with_theme_config_merge(self, reset_theme, tmp_path: Path) -> None:
+        """Save to JSON: verify theme defaults, explicit chart props, configure_* deep merge all consistent."""
+        import altair as alt
+
+        @theme.register("test_save_theme", enable=True)
+        def test_theme() -> ThemeConfig:
+            return {
+                "width": 500,
+                "height": 400,
+                "background": "#f0f0f0",
+                "config": {
+                    "view": {"continuousWidth": 300},
+                    "axis": {"labelFontSize": 14, "titleFontSize": 16, "grid": True},
+                    "legend": {"labelFontSize": 12},
+                },
+            }
+
+        chart = (
+            alt.Chart("data.csv", width=800)
+            .mark_bar()
+            .encode(x="x:Q")
+            .configure_axis(labelFontSize=18, titleColor="blue")
+        )
+
+        dict_spec = chart.to_dict()
+
+        json_path = tmp_path / "chart.json"
+        chart.save(json_path)
+
+        with json_path.open() as f:
+            saved_spec = json.load(f)
+
+        assert saved_spec["width"] == 800
+        assert saved_spec["height"] == 400
+        assert saved_spec["background"] == "#f0f0f0"
+        assert saved_spec["config"]["axis"]["labelFontSize"] == 18
+        assert saved_spec["config"]["axis"]["titleFontSize"] == 16
+        assert saved_spec["config"]["axis"]["titleColor"] == "blue"
+        assert saved_spec["config"]["axis"]["grid"] is True
+        assert saved_spec["config"]["legend"]["labelFontSize"] == 12
+        assert saved_spec["config"]["view"]["continuousWidth"] == 300
+
+        assert saved_spec["width"] == dict_spec["width"]
+        assert saved_spec["height"] == dict_spec["height"]
+        assert saved_spec["config"]["axis"]["labelFontSize"] == dict_spec["config"]["axis"]["labelFontSize"]
+
+    def test_save_html_with_theme_config_merge(self, reset_theme, tmp_path: Path) -> None:
+        """Save to HTML: verify spec embedded in HTML has correct merge result."""
+        import altair as alt
+
+        @theme.register("test_save_theme", enable=True)
+        def test_theme() -> ThemeConfig:
+            return {
+                "width": 500,
+                "height": 400,
+                "background": "#f0f0f0",
+                "config": {
+                    "view": {"continuousWidth": 300},
+                    "axis": {"labelFontSize": 14, "titleFontSize": 16, "grid": True},
+                },
+            }
+
+        chart = (
+            alt.Chart("data.csv", width=800)
+            .mark_bar()
+            .encode(x="x:Q")
+            .configure_axis(labelFontSize=18, titleColor="blue")
+        )
+
+        html_path = tmp_path / "chart.html"
+        chart.save(html_path)
+
+        with html_path.open() as f:
+            html_content = f.read()
+
+        assert '"width": 800' in html_content
+        assert '"height": 400' in html_content
+        assert '"background": "#f0f0f0"' in html_content
+        assert '"labelFontSize": 18' in html_content
+        assert '"titleFontSize": 16' in html_content
+        assert '"titleColor": "blue"' in html_content
+        assert '"grid": true' in html_content or '"grid": True' in html_content
+
