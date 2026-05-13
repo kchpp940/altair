@@ -1592,7 +1592,7 @@ def update_nested(
     return original
 
 
-def merge_theme_and_chart_spec(
+def _merge_theme_and_chart_spec(
     theme_config: dict[str, Any],
     chart_spec: dict[str, Any],
 ) -> dict[str, Any]:
@@ -1624,7 +1624,7 @@ def merge_theme_and_chart_spec(
     --------
     >>> theme = {"width": 500, "config": {"axis": {"labelFontSize": 14}}}
     >>> chart = {"width": 800, "config": {"axis": {"titleFontSize": 16}}}
-    >>> merge_theme_and_chart_spec(theme, chart)
+    >>> _merge_theme_and_chart_spec(theme, chart)
     {'width': 800, 'config': {'axis': {'labelFontSize': 14, 'titleFontSize': 16}}}
     """
     if not theme_config:

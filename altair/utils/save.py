@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def write_file_or_filename(
+def _write_file_or_filename(
     fp: str | Path | IO[Any],
     content: str | bytes,
     mode: str = "w",
@@ -29,7 +29,7 @@ def write_file_or_filename(
         fp.write(content)
 
 
-def set_inspect_format_argument(
+def _set_inspect_format_argument(
     format: str | None, fp: str | Path | IO[Any], inline: bool
 ) -> str:
     """Inspect the format argument in the save function."""
@@ -49,7 +49,7 @@ def set_inspect_format_argument(
     return format
 
 
-def set_inspect_mode_argument(
+def _set_inspect_mode_argument(
     mode: Literal["vega-lite"] | None,
     embed_options: dict[str, Any],
     spec: dict[str, Any],
@@ -106,7 +106,7 @@ def _save_mimebundle_format(
             json_kwds=json_kwds,
             **kwargs,
         )
-        write_file_or_filename(fp, mb_result["text/html"], mode="w", encoding=encoding)
+        _write_file_or_filename(fp, mb_result["text/html"], mode="w", encoding=encoding)
     elif format == "png":
         mb_result_png: tuple[dict[str, Any], dict[str, Any]] = spec_to_mimebundle(
             spec=spec,
@@ -120,7 +120,7 @@ def _save_mimebundle_format(
             engine=engine,
             **kwargs,
         )
-        write_file_or_filename(fp, mb_result_png[0]["image/png"], mode="wb")
+        _write_file_or_filename(fp, mb_result_png[0]["image/png"], mode="wb")
     elif format == "svg":
         mb_result = spec_to_mimebundle(
             spec=spec,
@@ -134,7 +134,7 @@ def _save_mimebundle_format(
             engine=engine,
             **kwargs,
         )
-        write_file_or_filename(
+        _write_file_or_filename(
             fp, mb_result["image/svg+xml"], mode="w", encoding=encoding
         )
     elif format == "pdf":
@@ -150,7 +150,7 @@ def _save_mimebundle_format(
             engine=engine,
             **kwargs,
         )
-        write_file_or_filename(fp, mb_result["application/pdf"], mode="wb")
+        _write_file_or_filename(fp, mb_result["application/pdf"], mode="wb")
     else:  # vega
         mb_result = spec_to_mimebundle(
             spec=spec,
@@ -165,7 +165,7 @@ def _save_mimebundle_format(
             **kwargs,
         )
         json_spec = json.dumps(mb_result["application/vnd.vega.v6+json"], **json_kwds)
-        write_file_or_filename(fp, json_spec, mode="w", encoding=encoding)
+        _write_file_or_filename(fp, json_spec, mode="w", encoding=encoding)
 
 
 def save(
@@ -235,18 +235,18 @@ def save(
 
     json_kwds = json_kwds or {}
     encoding = kwargs.get("encoding", "utf-8")
-    format = set_inspect_format_argument(format, fp, inline)  # type: ignore
+    format = _set_inspect_format_argument(format, fp, inline)  # type: ignore
 
     def perform_save() -> None:
         spec = chart.to_dict(context={"pre_transform": False})
 
-        inner_mode = set_inspect_mode_argument(
+        inner_mode = _set_inspect_mode_argument(
             mode, embed_options or {}, spec, vegalite_version
         )
 
         if format == "json":
             json_spec = json.dumps(spec, **json_kwds)
-            write_file_or_filename(fp, json_spec, mode="w", encoding=encoding)
+            _write_file_or_filename(fp, json_spec, mode="w", encoding=encoding)
         elif format in {"html", "png", "svg", "pdf", "vega"}:
             _save_mimebundle_format(
                 spec=spec,

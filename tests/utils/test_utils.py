@@ -1166,16 +1166,16 @@ class TestDateInferenceMetadata:
 
 
 class TestMergeThemeAndChartSpec:
-    """Tests for the merge_theme_and_chart_spec function."""
+    """Tests for the _merge_theme_and_chart_spec function."""
 
     def test_chart_spec_overrides_theme_top_level(self):
         """Test that chart-level top-level properties override theme defaults."""
-        from altair.utils.core import merge_theme_and_chart_spec
+        from altair.utils.core import _merge_theme_and_chart_spec
 
         theme_config = {"width": 500, "height": 400, "background": "#ffffff"}
         chart_spec = {"width": 800, "height": 600}
 
-        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+        result = _merge_theme_and_chart_spec(theme_config, chart_spec)
 
         assert result["width"] == 800
         assert result["height"] == 600
@@ -1183,7 +1183,7 @@ class TestMergeThemeAndChartSpec:
 
     def test_config_deep_merge(self):
         """Test that config objects are deeply merged, not replaced."""
-        from altair.utils.core import merge_theme_and_chart_spec
+        from altair.utils.core import _merge_theme_and_chart_spec
 
         theme_config = {
             "config": {
@@ -1199,7 +1199,7 @@ class TestMergeThemeAndChartSpec:
             }
         }
 
-        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+        result = _merge_theme_and_chart_spec(theme_config, chart_spec)
 
         assert result["config"]["view"] == {"continuousWidth": 300, "continuousHeight": 300}
         assert result["config"]["axis"] == {
@@ -1212,30 +1212,30 @@ class TestMergeThemeAndChartSpec:
 
     def test_empty_theme_config(self):
         """Test with empty theme config."""
-        from altair.utils.core import merge_theme_and_chart_spec
+        from altair.utils.core import _merge_theme_and_chart_spec
 
         theme_config = {}
         chart_spec = {"width": 500, "config": {"axis": {"labelFontSize": 14}}}
 
-        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+        result = _merge_theme_and_chart_spec(theme_config, chart_spec)
 
         assert result == chart_spec
 
     def test_empty_chart_spec(self):
         """Test with empty chart spec."""
-        from altair.utils.core import merge_theme_and_chart_spec
+        from altair.utils.core import _merge_theme_and_chart_spec
 
         theme_config = {"width": 500, "height": 400}
         chart_spec = {}
 
-        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+        result = _merge_theme_and_chart_spec(theme_config, chart_spec)
 
         assert result == theme_config
         assert result is not theme_config
 
     def test_nested_config_deep_merge(self):
         """Test deeply nested config properties are merged correctly."""
-        from altair.utils.core import merge_theme_and_chart_spec
+        from altair.utils.core import _merge_theme_and_chart_spec
 
         theme_config = {
             "config": {
@@ -1255,7 +1255,7 @@ class TestMergeThemeAndChartSpec:
             }
         }
 
-        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+        result = _merge_theme_and_chart_spec(theme_config, chart_spec)
 
         assert result["config"]["header"] == {
             "titleFontSize": 16,
@@ -1266,24 +1266,24 @@ class TestMergeThemeAndChartSpec:
 
     def test_non_map_values_override(self):
         """Test that non-dict values override completely."""
-        from altair.utils.core import merge_theme_and_chart_spec
+        from altair.utils.core import _merge_theme_and_chart_spec
 
         theme_config = {"config": {"background": "white", "font": "Arial"}}
         chart_spec = {"config": {"background": "transparent"}}
 
-        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+        result = _merge_theme_and_chart_spec(theme_config, chart_spec)
 
         assert result["config"]["background"] == "transparent"
         assert result["config"]["font"] == "Arial"
 
     def test_usermeta_preserved(self):
         """Test that usermeta from both theme and chart are preserved."""
-        from altair.utils.core import merge_theme_and_chart_spec
+        from altair.utils.core import _merge_theme_and_chart_spec
 
         theme_config = {"usermeta": {"embedOptions": {"theme": "dark"}}}
         chart_spec = {"usermeta": {"custom_key": "custom_value"}}
 
-        result = merge_theme_and_chart_spec(theme_config, chart_spec)
+        result = _merge_theme_and_chart_spec(theme_config, chart_spec)
 
         assert result["usermeta"] == {"custom_key": "custom_value"}
 
