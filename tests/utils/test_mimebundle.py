@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest import mock
 
 import pytest
 
 import altair as alt
 from altair import VEGA_VERSION
-from altair.utils.mimebundle import spec_to_mimebundle
+from altair.utils._importers import DEPENDENCY_REGISTRY, vl_convert_missing_error
+from altair.utils.mimebundle import _validate_normalize_engine, spec_to_mimebundle
 from tests import skip_requires_vegafusion, skip_requires_vl_convert
 
 
@@ -247,3 +249,69 @@ def test_vegafusion_chart_to_vega_mime_bundle(vegalite_spec):
         assert isinstance(bundle, tuple)
         vega_spec = bundle[0]["application/json"]
         check_pre_transformed_vega_spec(vega_spec)
+
+
+class TestUnifiedDependencyIntegration:
+    def test_vl_convert_in_registry(self):
+        assert "vl-convert" in DEPENDENCY_REGISTRY
+        config = DEPENDENCY_REGISTRY["vl-convert"]
+        assert config["import_name"] == "vl_convert"
+        assert config["install_name"] == "vl-convert-python"
+        assert config["min_version"] is not None
+        assert "Vega-Lite compiler" in config["description"]
+
+    def test_vl_convert_missing_engine_context_error(self):
+        err = vl_convert_missing_error("engine")
+        assert isinstance(err, ValueError)
+        assert "'vl-convert' conversion engine" in str(err)
+        assert "vl-convert-python" in str(err)
+        assert "pip install" in str(err)
+        assert "conda install" in str(err)
+
+    def test_vl_convert_missing_format_context_error(self):
+        err = vl_convert_missing_error("format", "png")
+        assert isinstance(err, ValueError)
+        assert "png" in str(err)
+        assert "vl-convert-python" in str(err)
+        assert "pip install" in str(err)
+
+    def test_validate_normalize_engine_vl_convert_missing_engine(self):
+        with mock.patch(
+            "altair.utils.mimebundle.import_vl_convert",
+            side_effect=ImportError("No module named 'vl_convert'"),
+        ):
+            with pytest.raises(ValueError) as exc_info:
+                _validate_normalize_engine("vl-convert", "png")
+
+            err_msg = str(exc_info.value)
+            expected_error = vl_convert_missing_error("engine")
+            assert "vl-convert-python" in err_msg
+            assert "pip install" in err_msg
+            assert str(expected_error) in err_msg or "vl-convert" in err_msg
+
+    def test_validate_normalize_engine_vl_convert_missing_format(self):
+        with mock.patch(
+            "altair.utils.mimebundle.import_vl_convert",
+            side_effect=ImportError("No module named 'vl_convert'"),
+        ):
+            with pytest.raises(ValueError) as exc_info:
+                _validate_normalize_engine(None, "png")
+
+            err_msg = str(exc_info.value)
+            assert "png" in err_msg
+            assert "vl-convert-python" in err_msg
+
+    def test_validate_normalize_engine_vl_convert_old_version(self):
+        old_error = RuntimeError(
+            "The vl-convert-python package must be version 1.6.0 or greater. Found version 0.0.1"
+        )
+
+        with mock.patch(
+            "altair.utils.mimebundle.import_vl_convert",
+            side_effect=old_error,
+        ):
+            with pytest.raises(RuntimeError) as exc_info:
+                _validate_normalize_engine("vl-convert", "png")
+
+            assert "version" in str(exc_info.value).lower()
+            assert "0.0.1" in str(exc_info.value)

@@ -22,7 +22,7 @@ import narwhals.stable.v1 as nw
 from narwhals.stable.v1.dependencies import is_pandas_dataframe
 from narwhals.stable.v1.typing import IntoDataFrame
 
-from ._importers import import_pyarrow_interchange
+from ._importers import dependency_missing_error, import_pyarrow_interchange
 from .core import (
     DataFrameLike,
     sanitize_geo_interface,
@@ -405,8 +405,9 @@ def _data_to_csv_string(data: DataType) -> str:
         try:
             import pandas as pd
         except ImportError as exc:
-            msg = "pandas is required to convert a dict to a CSV string"
-            raise ImportError(msg) from exc
+            raise dependency_missing_error(
+                "pandas", "pandas is required to convert a dict to a CSV string"
+            ) from exc
         return pd.DataFrame.from_dict(data["values"]).to_csv(index=False)
     try:
         data_nw = nw.from_native(data, eager_only=True)

@@ -1,5 +1,8 @@
+from unittest import mock
+
 import pytest
 
+from altair.utils._importers import DEPENDENCY_REGISTRY
 from altair.utils.html import spec_to_html
 
 
@@ -213,3 +216,58 @@ def test_spec_to_html_template_inline_requires_vl_convert(spec):
             template="inline",
         )
     assert "vl-convert-python" in str(err.value)
+
+
+class TestUnifiedDependencyIntegration:
+    def test_vl_convert_in_registry(self):
+        assert "vl-convert" in DEPENDENCY_REGISTRY
+        config = DEPENDENCY_REGISTRY["vl-convert"]
+        assert config["import_name"] == "vl_convert"
+        assert config["install_name"] == "vl-convert-python"
+
+    def test_html_inline_vl_convert_missing_error_format(self, spec):
+        """Test that the error message follows the unified format from DEPENDENCY_REGISTRY."""
+        expected_error = ImportError(
+            "The vl-convert Vega-Lite compiler and file export feature"
+        )
+
+        with mock.patch(
+            "altair.utils.html.import_vl_convert",
+            side_effect=expected_error,
+        ):
+            with pytest.raises(ImportError) as exc_info:
+                spec_to_html(
+                    spec=spec,
+                    mode="vega-lite",
+                    template="inline",
+                    vega_version="6",
+                    vegalite_version="6",
+                    vegaembed_version="7",
+                )
+
+            err_msg = str(exc_info.value)
+            assert "vl-convert" in err_msg
+            assert "Vega-Lite" in err_msg or "pip install" in err_msg
+
+    def test_html_inline_vl_convert_old_version(self, spec):
+        """Test that old version error propagates correctly."""
+        old_error = RuntimeError(
+            "The vl-convert-python package must be version 1.6.0 or greater. Found version 0.0.1"
+        )
+
+        with mock.patch(
+            "altair.utils.html.import_vl_convert",
+            side_effect=old_error,
+        ):
+            with pytest.raises(RuntimeError) as exc_info:
+                spec_to_html(
+                    spec=spec,
+                    mode="vega-lite",
+                    template="inline",
+                    vega_version="6",
+                    vegalite_version="6",
+                    vegaembed_version="7",
+                )
+
+            assert "version" in str(exc_info.value).lower()
+            assert "0.0.1" in str(exc_info.value)

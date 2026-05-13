@@ -34,8 +34,9 @@ from packaging.requirements import Requirement
 from altair.datasets import _readimpl
 from altair.datasets._cache import CsvCache, DatasetCache, SchemaCache, _iter_metadata
 from altair.datasets._constraints import is_parquet
-from altair.datasets._exceptions import AltairDatasetsError, module_not_found
+from altair.datasets._exceptions import AltairDatasetsError
 from altair.datasets._readimpl import IntoDataFrameT, IntoLazyFrameT, is_available
+from altair.utils._importers import module_not_found_error
 
 if TYPE_CHECKING:
     import sys
@@ -577,7 +578,7 @@ def _import_guarded(req: Any, /) -> LiteralString:
         if spec := find_spec(name):
             import_module(spec.name)
         else:
-            raise module_not_found(str(req), requires, missing=name)
+            raise module_not_found_error(str(req), list(requires), name)
     return requires[0]
 
 
