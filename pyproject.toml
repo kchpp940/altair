@@ -297,6 +297,12 @@ publish = "task build && uv publish"
 nightly-build   = "python tools/generate_nightly_version.py --update && task build"
 nightly-release = "task nightly-build && echo 'Package built, ready for GitHub release'"
 
+maintainer-checks       = "python tools/maintainer_checks.py all"
+maintainer-checks-theme = "python tools/maintainer_checks.py theme"
+maintainer-checks-data  = "python tools/maintainer_checks.py data"
+maintainer-checks-save  = "python tools/maintainer_checks.py save"
+maintainer-checks-compound = "python tools/maintainer_checks.py compound"
+
 [tool.pytest.ini_options]
 # Pytest does not need to search these folders for test functions.
 # They contain examples which are being executed by the
