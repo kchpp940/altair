@@ -5,26 +5,20 @@ from typing import TYPE_CHECKING, Any, overload
 from altair import (
     Chart,
     ConcatChart,
-    ConcatSpecGenericSpec,
     FacetChart,
-    FacetedUnitSpec,
-    FacetSpec,
     HConcatChart,
-    HConcatSpecGenericSpec,
     LayerChart,
-    LayerSpec,
-    NonNormalizedSpec,
-    TopLevelConcatSpec,
-    TopLevelFacetSpec,
-    TopLevelHConcatSpec,
-    TopLevelLayerSpec,
-    TopLevelUnitSpec,
-    TopLevelVConcatSpec,
-    UnitSpec,
-    UnitSpecWithFrame,
+    RepeatChart,
     VConcatChart,
-    VConcatSpecGenericSpec,
     data_transformers,
+)
+from altair.utils._chart_traversal import (
+    ChartType,
+    TraversalPath,
+    collect_unit_charts,
+    get_chart_type,
+    get_subcharts,
+    traverse_chart,
 )
 from altair.utils._vegafusion_data import get_inline_tables, import_vegafusion
 from altair.utils.schemapi import Undefined
@@ -33,30 +27,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from typing import TypeAlias
 
-    from altair.typing import ChartType
+    from altair.typing import ChartType as ChartTypeAlias
     from altair.utils.core import DataFrameLike
 
 Scope: TypeAlias = tuple[int, ...]
 FacetMapping: TypeAlias = dict[tuple[str, Scope], tuple[str, Scope]]
-
-
-# For the transformed_data functionality, the chart classes in the values
-# can be considered equivalent to the chart class in the key.
-_chart_class_mapping = {
-    Chart: (
-        Chart,
-        TopLevelUnitSpec,
-        FacetedUnitSpec,
-        UnitSpec,
-        UnitSpecWithFrame,
-        NonNormalizedSpec,
-    ),
-    LayerChart: (LayerChart, TopLevelLayerSpec, LayerSpec),
-    ConcatChart: (ConcatChart, TopLevelConcatSpec, ConcatSpecGenericSpec),
-    HConcatChart: (HConcatChart, TopLevelHConcatSpec, HConcatSpecGenericSpec),
-    VConcatChart: (VConcatChart, TopLevelVConcatSpec, VConcatSpecGenericSpec),
-    FacetChart: (FacetChart, TopLevelFacetSpec, FacetSpec),
-}
 
 
 @overload
@@ -179,27 +154,14 @@ def _assign_chart_name(chart: ChartType) -> None:
             chart.name = f"view_{chart_type}_{id(chart):x}"
 
 
-def _get_subcharts(chart: ChartType) -> list[Any]:
-    """Get the subcharts for a composite chart."""
-    if isinstance(chart, _chart_class_mapping[LayerChart]):
-        return chart.layer
-    elif isinstance(chart, _chart_class_mapping[HConcatChart]):
-        return chart.hconcat
-    elif isinstance(chart, _chart_class_mapping[VConcatChart]):
-        return chart.vconcat
-    elif isinstance(chart, _chart_class_mapping[ConcatChart]):
-        return chart.concat
-    else:
-        msg = (
-            "transformed_data accepts an instance of "
-            "Chart, FacetChart, LayerChart, HConcatChart, VConcatChart, or ConcatChart\n"
-            f"Received value of type: {type(chart)}"
-        )
-        raise ValueError(msg)
+def _is_unit_or_facet_chart(chart: Any) -> bool:
+    """检查是否为单元图或分面图"""
+    chart_type_enum = get_chart_type(chart)
+    return chart_type_enum in {ChartType.UNIT, ChartType.FACET}
 
 
 def name_views(
-    chart: ChartType, i: int = 0, exclude: Iterable[str] | None = None
+    chart: ChartTypeAlias, i: int = 0, exclude: Iterable[str] | None = None
 ) -> list[str]:
     """
     Name unnamed chart views.
@@ -225,22 +187,16 @@ def name_views(
         List of the names of the charts and subcharts
     """
     exclude = set(exclude) if exclude is not None else set()
-
-    # Handle simple charts (Chart and FacetChart)
-    if isinstance(
-        chart, (_chart_class_mapping[Chart], _chart_class_mapping[FacetChart])
-    ):
-        if chart.name not in exclude:
-            _assign_chart_name(chart)
-            return [chart.name]
-        return []
-
-    # Handle composite charts
-    subcharts = _get_subcharts(chart)
     chart_names: list[str] = []
-    for subchart in subcharts:
-        for name in name_views(subchart, i=i + len(chart_names), exclude=exclude):
-            chart_names.append(name)
+
+    # 收集所有单元图和分面图（使用新的统一遍历工具）
+    # 按照深度优先遍历顺序，保持与原代码相同的顺序
+    for node in traverse_chart(chart):
+        if _is_unit_or_facet_chart(node.chart):
+            if node.chart.name not in exclude:
+                _assign_chart_name(node.chart)
+                chart_names.append(node.chart.name)
+
     return chart_names
 
 

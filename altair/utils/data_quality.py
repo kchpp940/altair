@@ -18,6 +18,12 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import narwhals.stable.v1 as nw
 from narwhals.stable.v1.dependencies import is_pandas_dataframe, is_polars_dataframe
 
+from altair.utils._chart_traversal import (
+    ChartType,
+    TraversalPath,
+    get_chart_type,
+    traverse_chart,
+)
 from altair.utils.core import to_eager_narwhals_dataframe
 from altair.utils.data import DataType
 from altair.utils.schemapi import Undefined
@@ -40,6 +46,7 @@ DATE_FORMATS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+# 保留这些常量以保持向后兼容
 COMPOSITE_CHILD_ATTRS: tuple[str, ...] = ("layer", "hconcat", "vconcat")
 COMPOSITE_SPEC_ATTRS: tuple[str, ...] = ("spec",)
 
@@ -416,6 +423,8 @@ class DataQualityChecker:
     ) -> list[tuple[str, Any]]:
         """Recursively collect data from a chart and its children.
 
+        使用新的统一图表遍历工具来收集数据。
+
         Parameters
         ----------
         chart : Any
@@ -430,29 +439,26 @@ class DataQualityChecker:
         """
         collected: list[tuple[str, Any]] = []
 
-        chart_type = type(chart).__name__
-        chart_name = getattr(chart, "name", Undefined)
-        name_suffix = f"({chart_name})" if chart_name is not Undefined and chart_name else ""
-        chart_label = f"{chart_type}{name_suffix}"
+        for node in traverse_chart(chart):
+            # 构建源标识符
+            chart_type_name = type(node.chart).__name__
+            chart_name = getattr(node.chart, "name", Undefined)
+            name_suffix = (
+                f"({chart_name})" if chart_name is not Undefined and chart_name else ""
+            )
+            chart_label = f"{chart_type_name}{name_suffix}"
 
-        current_source = f"{source_prefix}{chart_label}" if source_prefix else chart_label
+            # 使用路径构建源标识符
+            if len(node.path) > 0:
+                path_str = str(node.path)
+                source = f"{source_prefix}{chart_label}.{path_str}" if source_prefix else f"{chart_label}.{path_str}"
+            else:
+                source = f"{source_prefix}{chart_label}" if source_prefix else chart_label
 
-        data = getattr(chart, "data", Undefined)
-        if data is not Undefined and data is not None:
-            collected.append((current_source, data))
-
-        for attr in COMPOSITE_CHILD_ATTRS:
-            children = getattr(chart, attr, None)
-            if children and isinstance(children, (list, tuple)):
-                for i, child in enumerate(children):
-                    child_source = f"{current_source}.{attr}[{i}]"
-                    collected.extend(cls._collect_chart_data(child, source_prefix=f"{child_source}/"))
-
-        for attr in COMPOSITE_SPEC_ATTRS:
-            spec = getattr(chart, attr, Undefined)
-            if spec is not Undefined and spec is not None:
-                spec_source = f"{current_source}.{attr}"
-                collected.extend(cls._collect_chart_data(spec, source_prefix=f"{spec_source}/"))
+            # 收集数据
+            data = getattr(node.chart, "data", Undefined)
+            if data is not Undefined and data is not None:
+                collected.append((source, data))
 
         return collected
 
