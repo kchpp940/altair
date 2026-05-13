@@ -1,9 +1,9 @@
-from unittest import mock
+import json
 
 import pytest
 
-from altair.utils._importers import DEPENDENCY_REGISTRY
-from altair.utils.html import spec_to_html
+from altair.utils.html import INLINE_HTML_TEMPLATE, spec_to_html
+from tests.helpers import assert_html_content
 
 
 @pytest.fixture
@@ -65,8 +65,6 @@ def spec_with_dark_theme():
 @pytest.mark.parametrize("requirejs", [True, False])
 @pytest.mark.parametrize("fullhtml", [True, False])
 def test_spec_to_html(requirejs, fullhtml, spec):
-    # We can't test that the html actually renders, but we'll test aspects of
-    # it to make certain that the keywords are respected.
     vegaembed_version = "3.12"
     vegalite_version = "3.0"
     vega_version = "4.0"
@@ -83,20 +81,25 @@ def test_spec_to_html(requirejs, fullhtml, spec):
     html = html.strip()
 
     if fullhtml:
-        assert html.startswith("<!DOCTYPE html>")
-        assert html.endswith("</html>")
+        assert_html_content(
+            html,
+            starts_with_doctype=True,
+            ends_with_html=True,
+        )
     else:
-        assert html.startswith("<style>")
-        assert html.endswith("</script>")
+        assert_html_content(
+            html,
+            starts_with_style=True,
+            ends_with_script=True,
+        )
 
-    if requirejs:
-        assert "require(" in html
-    else:
-        assert "require(" not in html
-
-    assert f"vega-lite@{vegalite_version}" in html
-    assert f"vega@{vega_version}" in html
-    assert f"vega-embed@{vegaembed_version}" in html
+    assert_html_content(
+        html,
+        contains_requirejs=requirejs,
+        contains_vega_version=vega_version,
+        contains_vegalite_version=vegalite_version,
+        contains_vegaembed_version=vegaembed_version,
+    )
 
 
 def test_spec_to_html_contains_inline_data(spec_with_inline_data):
@@ -109,10 +112,15 @@ def test_spec_to_html_contains_inline_data(spec_with_inline_data):
         vegalite_version="6",
         fullhtml=True,
     )
-    assert "datasets" in html
-    assert "data-abc123" in html
-    assert '"x": 1' in html
-    assert '"y": 4' in html
+    assert_html_content(
+        html,
+        contains_datasets=True,
+        contains_exact_strings=[
+            "data-abc123",
+            '"x": 1',
+            '"y": 4',
+        ],
+    )
 
 
 def test_spec_to_html_contains_theme_config(spec_with_dark_theme):
@@ -130,11 +138,11 @@ def test_spec_to_html_contains_theme_config(spec_with_dark_theme):
         vegalite_version="6",
         fullhtml=True,
     )
-    assert '"#333"' in html
-    assert '"#fff"' in html
-    assert '"#888"' in html
-    assert '"background"' in html
-    assert '"axis"' in html
+    assert_html_content(
+        html,
+        contains_theme=True,
+        contains_theme_colors=True,
+    )
 
 
 def test_inline_html_template_offline_compatibility(spec_with_inline_data, spec_with_dark_theme):
@@ -150,9 +158,6 @@ def test_inline_html_template_offline_compatibility(spec_with_inline_data, spec_
     This test does not require vl-convert-python because it directly tests the
     template rendering logic.
     """
-    import json
-    from altair.utils.html import INLINE_HTML_TEMPLATE
-
     mock_vegaembed_script = "// Mock vega-embed bundle with vega, vega-lite, vega-embed"
     
     spec = {
@@ -171,27 +176,27 @@ def test_inline_html_template_offline_compatibility(spec_with_inline_data, spec_
         embed_options=json.dumps({"mode": "vega-lite"}),
     )
 
-    assert html.startswith("<!DOCTYPE html>")
-    assert html.endswith("</html>")
+    assert_html_content(
+        html,
+        starts_with_doctype=True,
+        ends_with_html=True,
+        contains_cdn=False,
+        contains_cdn_jsdelivr=False,
+        contains_inline_scripts=True,
+        contains_datasets=True,
+        contains_theme=True,
+        contains_theme_colors=True,
+        contains_exact_strings=[
+            mock_vegaembed_script,
+            "data-abc123",
+            '"x": 1',
+            '"y": 4',
+        ],
+        not_contains_strings=[
+            '"theme"',
+        ],
+    )
 
-    assert 'src="https://cdn.jsdelivr.net' not in html
-    assert "cdn.jsdelivr.net" not in html
-
-    assert mock_vegaembed_script in html
-    assert '<script type="text/javascript">' in html
-
-    assert "datasets" in html
-    assert "data-abc123" in html
-    assert '"x": 1' in html
-    assert '"y": 4' in html
-
-    assert '"#333"' in html
-    assert '"#fff"' in html
-    assert '"#888"' in html
-    assert '"background"' in html
-    assert '"axis"' in html
-
-    assert '"theme"' not in html
     assert "embedOptions" not in html or '"theme"' not in html
 
 
@@ -216,58 +221,3 @@ def test_spec_to_html_template_inline_requires_vl_convert(spec):
             template="inline",
         )
     assert "vl-convert-python" in str(err.value)
-
-
-class TestUnifiedDependencyIntegration:
-    def test_vl_convert_in_registry(self):
-        assert "vl-convert" in DEPENDENCY_REGISTRY
-        config = DEPENDENCY_REGISTRY["vl-convert"]
-        assert config["import_name"] == "vl_convert"
-        assert config["install_name"] == "vl-convert-python"
-
-    def test_html_inline_vl_convert_missing_error_format(self, spec):
-        """Test that the error message follows the unified format from DEPENDENCY_REGISTRY."""
-        expected_error = ImportError(
-            "The vl-convert Vega-Lite compiler and file export feature"
-        )
-
-        with mock.patch(
-            "altair.utils.html.import_vl_convert",
-            side_effect=expected_error,
-        ):
-            with pytest.raises(ImportError) as exc_info:
-                spec_to_html(
-                    spec=spec,
-                    mode="vega-lite",
-                    template="inline",
-                    vega_version="6",
-                    vegalite_version="6",
-                    vegaembed_version="7",
-                )
-
-            err_msg = str(exc_info.value)
-            assert "vl-convert" in err_msg
-            assert "Vega-Lite" in err_msg or "pip install" in err_msg
-
-    def test_html_inline_vl_convert_old_version(self, spec):
-        """Test that old version error propagates correctly."""
-        old_error = RuntimeError(
-            "The vl-convert-python package must be version 1.6.0 or greater. Found version 0.0.1"
-        )
-
-        with mock.patch(
-            "altair.utils.html.import_vl_convert",
-            side_effect=old_error,
-        ):
-            with pytest.raises(RuntimeError) as exc_info:
-                spec_to_html(
-                    spec=spec,
-                    mode="vega-lite",
-                    template="inline",
-                    vega_version="6",
-                    vegalite_version="6",
-                    vegaembed_version="7",
-                )
-
-            assert "version" in str(exc_info.value).lower()
-            assert "0.0.1" in str(exc_info.value)

@@ -3,11 +3,7 @@ from __future__ import annotations
 import struct
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
-from ._importers import (
-    import_vl_convert,
-    vl_convert_missing_error,
-    vl_version_for_vl_convert,
-)
+from ._importers import import_vl_convert, vl_version_for_vl_convert
 from .html import spec_to_html
 
 if TYPE_CHECKING:
@@ -313,14 +309,20 @@ def _validate_normalize_engine(
         None if engine is None else engine.lower().replace("-", "").replace("_", "")
     )
 
+    # Validate or infer default value of normalized_engine
     if normalized_engine == "vlconvert":
         if vlc is None:
-            raise vl_convert_missing_error("engine")
+            msg = "The 'vl-convert' conversion engine requires the vl-convert-python package"
+            raise ValueError(msg)
     elif normalized_engine is None:
         if vlc is not None:
             normalized_engine = "vlconvert"
         else:
-            raise vl_convert_missing_error("format", format)
+            msg = (
+                f"Saving charts in {format!r} format requires the vl-convert-python package: "
+                "see https://altair-viz.github.io/user_guide/saving_charts.html#png-svg-and-pdf-format"
+            )
+            raise ValueError(msg)
     else:
         msg = f"Invalid conversion engine {engine!r}. Expected vl-convert"
         raise ValueError(msg)

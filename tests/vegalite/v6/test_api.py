@@ -5,11 +5,8 @@ from __future__ import annotations
 import io
 import json
 import operator
-import os
-import pathlib
 import re
 import sys
-import tempfile
 import warnings
 from collections.abc import Mapping
 from datetime import date, datetime
@@ -33,6 +30,16 @@ from tests import (
     skip_requires_pyarrow,
     skip_requires_vl_convert,
     slow,
+)
+from tests.helpers import (
+    assert_html_content,
+    assert_json_has_schema,
+    assert_pdf_content,
+    assert_png_content,
+    assert_svg_content,
+    assert_vega_spec,
+    save_and_read_chart,
+    save_to_memory_and_assert,
 )
 
 if TYPE_CHECKING:
@@ -102,6 +109,12 @@ def basic_chart() -> alt.Chart:
     )
 
     return alt.Chart(data).mark_bar().encode(x="a", y="b")
+
+
+@pytest.fixture
+def simple_point_chart() -> alt.Chart:
+    data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
+    return alt.Chart(data).mark_point().encode(x="x", y="y")
 
 
 @pytest.fixture
@@ -834,80 +847,65 @@ def test_selection_expression():
     "format", ["html", "json", "png", "svg", "pdf", "vega", "bogus"]
 )
 @pytest.mark.parametrize("engine", ["vl-convert"])
-def test_save(format, engine, basic_chart):
-    if format in {"pdf", "png"}:
-        out = io.BytesIO()
-        mode = "rb"
-    else:
-        out = io.StringIO()
-        mode = "r"
+def test_save(format, engine, basic_chart, tmp_path):
+    import pathlib
 
     if format in {"svg", "png", "pdf", "vega", "bogus"} and engine == "vl-convert":
         if format == "bogus":
+            out = io.BytesIO() if format in {"pdf", "png"} else io.StringIO()
             with pytest.raises(ValueError) as err:  # noqa: PT011
                 basic_chart.save(out, format=format, engine=engine)
             assert f"Unsupported format: '{format}'" in str(err.value)
             return
         elif find_spec("vl_convert") is None:
+            out = io.BytesIO() if format in {"pdf", "png"} else io.StringIO()
             with pytest.raises(ValueError) as err:  # noqa: PT011
                 basic_chart.save(out, format=format, engine=engine)
             assert "vl-convert-python" in str(err.value)
             return
 
-    basic_chart.save(out, format=format, engine=engine)
-    out.seek(0)
-    content = out.read()
+    content = save_to_memory_and_assert(basic_chart, format=format, engine=engine)
 
     if format == "json":
-        assert "$schema" in json.loads(content)
+        assert_json_has_schema(content)
     elif format == "vega":
-        vega_spec = json.loads(content)
-        assert "$schema" in vega_spec
-        # Verify it's a Vega schema, not Vega-Lite
-        assert "vega/v" in vega_spec["$schema"]
-        assert "vega-lite" not in vega_spec["$schema"]
-        # Verify it has Vega-specific structures
-        assert "marks" in vega_spec
-        assert "scales" in vega_spec
+        assert_vega_spec(content)
     elif format == "html":
         assert isinstance(content, str)
         assert content.startswith("<!DOCTYPE html>")
     elif format == "svg":
-        assert isinstance(content, str)
-        assert content.startswith("<svg")
+        assert_svg_content(content)
     elif format == "png":
-        assert not isinstance(content, (str, bytearray, memoryview))
-        assert content.startswith(b"\x89PNG")
+        assert_png_content(content)
     elif format == "pdf":
-        assert not isinstance(content, (str, bytearray, memoryview))
-        assert content.startswith(b"%PDF-")
+        assert_pdf_content(content)
 
-    fid, filename = tempfile.mkstemp(suffix="." + format)
-    os.close(fid)
+    filepath = tmp_path / f"chart.{format}"
 
-    # test both string filenames and pathlib.Paths
-    for fp in [filename, pathlib.Path(filename)]:
-        try:
-            basic_chart.save(fp, format=format, engine=engine)
-            with pathlib.Path(fp).open(mode) as f:
-                assert f.read()[:1000] == content[:1000]
-        finally:
-            pathlib.Path(fp).unlink()
+    for fp in [str(filepath), filepath]:
+        file_content = save_and_read_chart(basic_chart, fp, format=format, engine=engine)
+
+        if format in {"json", "vega"}:
+            assert file_content == content
+        else:
+            assert file_content[:1000] == content[:1000]
 
 
 @pytest.mark.parametrize("inline", [False, pytest.param(True, marks=slow)])
 @skip_requires_vl_convert
 def test_save_html(basic_chart, inline):
-    out = io.StringIO()
-    basic_chart.save(out, format="html", inline=inline)
-    out.seek(0)
-    content = out.read()
+    content = save_to_memory_and_assert(basic_chart, format="html", inline=inline)
 
-    assert content.startswith("<!DOCTYPE html>")
+    assert_html_content(
+        content,
+        starts_with_doctype=True,
+        contains_cdn=not inline,
+    )
+
+    assert "embedOptions" not in content or '"theme"' not in content
 
     if inline:
         assert '<script type="text/javascript">' in content
-        assert 'src="https://cdn.jsdelivr.net' not in content
         assert "vega" in content.lower()
         assert "vega-lite" in content.lower()
         assert "vega-embed" in content.lower()
@@ -915,9 +913,6 @@ def test_save_html(basic_chart, inline):
         assert 'src="https://cdn.jsdelivr.net/npm/vega@6' in content
         assert 'src="https://cdn.jsdelivr.net/npm/vega-lite@6' in content
         assert 'src="https://cdn.jsdelivr.net/npm/vega-embed@7' in content
-
-    assert "datasets" in content or '"values"' in content or "data-" in content
-    assert "embedOptions" not in content or '"theme"' not in content
 
 
 def test_save_html_without_vl_convert_raises_for_inline(basic_chart):
@@ -930,7 +925,7 @@ def test_save_html_without_vl_convert_raises_for_inline(basic_chart):
 
     if find_spec("vl_convert") is not None:
         pytest.skip("vl_convert is installed, skipping this test")
-    
+
     out = io.StringIO()
     with pytest.raises(ImportError) as err:
         basic_chart.save(out, format="html", inline=True)
@@ -947,68 +942,58 @@ def test_save_html_without_inline_works_without_vl_convert(basic_chart):
 
     if find_spec("vl_convert") is not None:
         pytest.skip("vl_convert is installed, skipping this test")
-    
-    out = io.StringIO()
-    basic_chart.save(out, format="html")
-    out.seek(0)
-    content = out.read()
-    
+
+    content = save_to_memory_and_assert(basic_chart, format="html")
+
     assert content.startswith("<!DOCTYPE html>")
     assert 'src="https://cdn.jsdelivr.net/npm/vega@6' in content
 
 
-def test_save_html_contains_vega_theme_config_without_inline():
+def test_save_html_contains_vega_theme_config_without_inline(simple_point_chart):
     """Test that Vega theme config is embedded directly in standard HTML export.
 
     This test does NOT require vl-convert. It verifies that Vega themes (like 'dark', 'ggplot2')
     have their config embedded directly in the spec rather than referenced via embedOptions.theme.
     """
-    import pandas as pd
-
-    data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
-    chart = alt.Chart(data).mark_point().encode(x="x", y="y")
-
     with alt.theme.enable("dark"):
-        out = io.StringIO()
-        chart.save(out, format="html")
-        out.seek(0)
-        content = out.read()
+        content = save_to_memory_and_assert(simple_point_chart, format="html")
 
     assert '"#333"' in content
     assert '"#fff"' in content
     assert '"#888"' in content
     assert "embedOptions" not in content or '"theme"' not in content
-    assert "datasets" in content or '"values"' in content or "data-" in content
-    assert 'src="https://cdn.jsdelivr.net/npm/vega@6' in content
+    assert_html_content(
+        content,
+        starts_with_doctype=True,
+        contains_cdn=True,
+    )
 
 
 @skip_requires_vl_convert
-def test_save_html_contains_vega_theme_config_with_inline():
+def test_save_html_contains_vega_theme_config_with_inline(simple_point_chart):
     """Test that Vega theme config is embedded directly in inline HTML export.
 
     This test requires vl-convert. It verifies that inline HTML export has no CDN references
     and contains all required components for offline viewing.
     """
-    import pandas as pd
-
-    data = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
-    chart = alt.Chart(data).mark_point().encode(x="x", y="y")
-
     with alt.theme.enable("dark"):
-        out = io.StringIO()
-        chart.save(out, format="html", inline=True)
-        out.seek(0)
-        content = out.read()
+        content = save_to_memory_and_assert(
+            simple_point_chart, format="html", inline=True
+        )
 
     assert '"#333"' in content
     assert '"#fff"' in content
     assert '"#888"' in content
     assert "embedOptions" not in content or '"theme"' not in content
-    assert "datasets" in content or '"values"' in content or "data-" in content
-    assert 'src="https://cdn.jsdelivr.net' not in content
-    assert "vega" in content.lower()
-    assert "vega-lite" in content.lower()
-    assert "vega-embed" in content.lower()
+    assert_html_content(
+        content,
+        starts_with_doctype=True,
+        contains_cdn=False,
+        contains_inline_scripts=True,
+        contains_vega=True,
+        contains_vega_lite=True,
+        contains_vega_embed=True,
+    )
 
 
 @skip_requires_vl_convert

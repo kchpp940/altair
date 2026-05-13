@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from enum import Enum
 from functools import partial, wraps
+from importlib.util import find_spec
 from itertools import chain
 from operator import itemgetter
 from pathlib import Path
@@ -25,7 +26,6 @@ from altair.datasets._constraints import (
     is_tsv,
 )
 from altair.datasets._exceptions import AltairDatasetsError
-from altair.utils._importers import is_available
 
 if sys.version_info >= (3, 13):
     from typing import TypeVar
@@ -229,6 +229,28 @@ def into_scan(impl: Read[IntoDataFrameT], /) -> Scan[Any]:
         return wrapper
 
     return scan(scan_fn(impl.fn), impl.include, impl.exclude)
+
+
+def is_available(
+    pkg_names: str | Iterable[str], *more_pkg_names: str, require_all: bool = True
+) -> bool:
+    """
+    Check for importable package(s), without raising on failure.
+
+    Parameters
+    ----------
+    pkg_names, more_pkg_names
+        One or more packages.
+    require_all
+        * ``True`` every package.
+        * ``False`` at least one package.
+    """
+    if not more_pkg_names and isinstance(pkg_names, str):
+        return find_spec(pkg_names) is not None
+    pkgs_names = pkg_names if not isinstance(pkg_names, str) else (pkg_names,)
+    names = chain(pkgs_names, more_pkg_names)
+    fn = all if require_all else any
+    return fn(find_spec(name) is not None for name in names)
 
 
 def _root_package_name(obj: Any, default: str, /) -> str:

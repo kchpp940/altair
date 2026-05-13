@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from altair.utils._importers import module_not_found_error
-
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -59,7 +57,18 @@ class AltairDatasetsError(Exception):
 def module_not_found(
     backend_name: str, reqs: Sequence[str], missing: str
 ) -> ModuleNotFoundError:
-    return module_not_found_error(backend_name, list(reqs), missing)
+    if len(reqs) == 1:
+        depends = f"{reqs[0]!r} package"
+    else:
+        depends = ", ".join(f"{req!r}" for req in reqs) + " packages"
+    msg = (
+        f"Backend {backend_name!r} requires the {depends}, but {missing!r} could not be found.\n"
+        f"This can be installed with pip using:\n"
+        f"    pip install {missing}\n"
+        f"Or with conda using:\n"
+        f"    conda install -c conda-forge {missing}"
+    )
+    return ModuleNotFoundError(msg, name=missing)
 
 
 def _failed_url(meta: Metadata, /) -> str:
