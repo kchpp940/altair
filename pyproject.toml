@@ -302,6 +302,7 @@ maintainer-checks-theme = "python tools/maintainer_checks.py theme"
 maintainer-checks-data  = "python tools/maintainer_checks.py data"
 maintainer-checks-save  = "python tools/maintainer_checks.py save"
 maintainer-checks-compound = "python tools/maintainer_checks.py compound"
+altair-diagnose         = "python -m altair.utils.diagnostic"
 
 [tool.pytest.ini_options]
 # Pytest does not need to search these folders for test functions.

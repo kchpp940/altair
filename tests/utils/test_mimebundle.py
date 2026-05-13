@@ -8,7 +8,6 @@ import altair as alt
 from altair import VEGA_VERSION
 from altair.utils.mimebundle import spec_to_mimebundle
 from tests import skip_requires_vegafusion, skip_requires_vl_convert
-from tests.helpers import assert_mimebundle_contains_spec, assert_vega_spec_has_schema
 
 
 @pytest.fixture
@@ -176,11 +175,7 @@ def test_vegalite_to_vega_mimebundle(vegalite_spec, vega_spec):
         engine="vl-convert",
     )
 
-    assert_mimebundle_contains_spec(
-        bundle,
-        mime_type="application/vnd.vega.v6+json",
-        expected_spec=vega_spec,
-    )
+    assert bundle == {"application/vnd.vega.v6+json": vega_spec}
 
 
 def test_spec_to_vegalite_mimebundle(vegalite_spec):
@@ -190,11 +185,7 @@ def test_spec_to_vegalite_mimebundle(vegalite_spec):
         format="vega-lite",
         vegalite_version=alt.VEGALITE_VERSION,
     )
-    assert_mimebundle_contains_spec(
-        bundle,
-        mime_type="application/vnd.vegalite.v6+json",
-        expected_spec=vegalite_spec,
-    )
+    assert bundle == {"application/vnd.vegalite.v6+json": vegalite_spec}
 
 
 def test_spec_to_vega_mimebundle(vega_spec):
@@ -214,15 +205,14 @@ def test_spec_to_json_mimebundle(vegalite_spec):
         mode="vega-lite",
         format="json",
     )
-    assert_mimebundle_contains_spec(
-        bundle,
-        mime_type="application/json",
-        expected_spec=vegalite_spec,
-    )
+    assert bundle == {"application/json": vegalite_spec}
 
 
 def check_pre_transformed_vega_spec(vega_spec):
-    assert_vega_spec_has_schema(vega_spec, version=VEGA_VERSION)
+    assert (
+        vega_spec["$schema"]
+        == f"https://vega.github.io/schema/vega/v{VEGA_VERSION}.json"
+    )
 
     # Check data_0 is there
     data_0 = vega_spec["data"][1]

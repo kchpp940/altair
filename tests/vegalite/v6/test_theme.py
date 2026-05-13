@@ -14,7 +14,6 @@ from altair.vegalite.v6 import schema
 from altair.vegalite.v6.schema._typing import VegaThemes, is_color_hex
 from altair.vegalite.v6.theme import VEGA_THEMES
 from tests import slow
-from tests.helpers import save_and_read_chart
 
 if TYPE_CHECKING:
     import sys
@@ -1505,7 +1504,10 @@ class TestThemeSavePipeline:
         dict_spec = chart.to_dict()
 
         json_path = tmp_path / "chart.json"
-        saved_spec = save_and_read_chart(chart, json_path, format="json")
+        chart.save(json_path)
+
+        with json_path.open() as f:
+            saved_spec = json.load(f)
 
         assert saved_spec["width"] == 800
         assert saved_spec["height"] == 400
@@ -1545,7 +1547,10 @@ class TestThemeSavePipeline:
         )
 
         html_path = tmp_path / "chart.html"
-        html_content = save_and_read_chart(chart, html_path, format="html")
+        chart.save(html_path)
+
+        with html_path.open() as f:
+            html_content = f.read()
 
         assert '"width": 800' in html_content
         assert '"height": 400' in html_content

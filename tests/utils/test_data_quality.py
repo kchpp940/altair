@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -18,7 +19,6 @@ from altair.utils.data_quality import (
     DataQualityIssue,
     DataQualityReport,
 )
-from tests.helpers import compare_multiple_saved_files_equal, read_chart_file
 
 
 class TestDataQualityIssue:
@@ -647,67 +647,74 @@ class TestChartDataQualityIntegration:
         assert "issues" in parsed
         assert "num_rows" in parsed
 
-    def test_save_without_check_returns_none(self, tmp_path):
+    def test_save_without_check_returns_none(self):
         data = pd.DataFrame({"x": [1, 2, None], "y": ["a", "b", "c"]})
         chart = alt.Chart(data).mark_point().encode(x="x", y="y")
 
-        filepath = tmp_path / "chart.json"
-        result = chart.save(filepath, check_data_quality=False)
-        assert result is None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath = Path(tmpdir) / "chart.json"
+            result = chart.save(filepath, check_data_quality=False)
+            assert result is None
 
-    def test_save_with_check_returns_report(self, tmp_path):
+    def test_save_with_check_returns_report(self):
         data = pd.DataFrame({"x": [1, 2, None], "y": ["a", "b", "c"]})
         chart = alt.Chart(data).mark_point().encode(x="x", y="y")
 
-        filepath = tmp_path / "chart.json"
-        report = chart.save(filepath, check_data_quality=True)
-        assert report is not None
-        assert isinstance(report, DataQualityReport)
-        assert report.has_warnings
-
-    def test_save_with_data_quality_check_issues_warnings(self, tmp_path):
-        data = pd.DataFrame({"x": [1, 2, None], "y": ["a", "b", "c"]})
-        chart = alt.Chart(data).mark_point().encode(x="x", y="y")
-
-        filepath = tmp_path / "chart.json"
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath = Path(tmpdir) / "chart.json"
             report = chart.save(filepath, check_data_quality=True)
-            assert len(w) >= 1
+            assert report is not None
+            assert isinstance(report, DataQualityReport)
+            assert report.has_warnings
 
-    def test_save_with_data_quality_kwargs(self, tmp_path):
+    def test_save_with_data_quality_check_issues_warnings(self):
+        data = pd.DataFrame({"x": [1, 2, None], "y": ["a", "b", "c"]})
+        chart = alt.Chart(data).mark_point().encode(x="x", y="y")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath = Path(tmpdir) / "chart.json"
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                report = chart.save(filepath, check_data_quality=True)
+                assert len(w) >= 1
+
+    def test_save_with_data_quality_kwargs(self):
         data = pd.DataFrame({"x": list(range(100)), "y": ["a"] * 100})
         chart = alt.Chart(data).mark_point().encode(x="x", y="y")
 
-        filepath = tmp_path / "chart.json"
-        report = chart.save(
-            filepath,
-            check_data_quality=True,
-            data_quality_kwargs={
-                "high_cardinality_threshold": 200,
-                "check_missing": False,
-            },
-        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath = Path(tmpdir) / "chart.json"
+            report = chart.save(
+                filepath,
+                check_data_quality=True,
+                data_quality_kwargs={
+                    "high_cardinality_threshold": 200,
+                    "check_missing": False,
+                },
+            )
 
-        assert report is not None
-        assert not report.by_type("high_cardinality")
+            assert report is not None
+            assert not report.by_type("high_cardinality")
 
-    def test_save_semantics_preserved(self, tmp_path):
+    def test_save_semantics_preserved(self):
         data = pd.DataFrame({"x": [1, 2, 3], "y": ["a", "b", "c"]})
         chart = alt.Chart(data).mark_point().encode(x="x", y="y")
 
-        filepath1 = tmp_path / "chart1.json"
-        filepath2 = tmp_path / "chart2.json"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath1 = Path(tmpdir) / "chart1.json"
+            filepath2 = Path(tmpdir) / "chart2.json"
 
-        result1 = chart.save(filepath1, check_data_quality=False)
-        result2 = chart.save(filepath2, check_data_quality=True)
+            result1 = chart.save(filepath1, check_data_quality=False)
+            result2 = chart.save(filepath2, check_data_quality=True)
 
-        content1 = read_chart_file(filepath1, format="json")
-        content2 = read_chart_file(filepath2, format="json")
+            with open(filepath1, "r") as f:
+                content1 = json.load(f)
+            with open(filepath2, "r") as f:
+                content2 = json.load(f)
 
-        assert result1 is None
-        assert result2 is not None
-        assert content1 == content2
+            assert result1 is None
+            assert result2 is not None
+            assert content1 == content2
 
     def test_save_to_string_io(self):
         data = pd.DataFrame({"x": [1, 2, None], "y": ["a", "b", "c"]})
@@ -786,7 +793,7 @@ class TestChartDataQualityIntegration:
         missing = report.by_type("missing_values")
         assert len(missing) == 3
 
-    def test_layer_chart_save_check(self, tmp_path):
+    def test_layer_chart_save_check(self):
         data1 = pd.DataFrame({"x": [1, 2, None], "y": ["a", "b", "c"]})
         data2 = pd.DataFrame({"x": [4, 5, 6], "z": ["d", None, "f"]})
 
@@ -794,11 +801,12 @@ class TestChartDataQualityIntegration:
         chart2 = alt.Chart(data2).mark_line()
         layer_chart = chart1 + chart2
 
-        filepath = tmp_path / "chart.json"
-        report = layer_chart.save(filepath, check_data_quality=True)
-        assert report is not None
-        assert report.has_warnings
-        assert len(report.by_type("missing_values")) == 2
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath = Path(tmpdir) / "chart.json"
+            report = layer_chart.save(filepath, check_data_quality=True)
+            assert report is not None
+            assert report.has_warnings
+            assert len(report.by_type("missing_values")) == 2
 
     def test_all_detection_types_together(self):
         mixed_vals = []
@@ -838,7 +846,7 @@ class TestCompositeAttrs:
 class TestSaveSemanticsBoundary:
     """Comprehensive boundary tests for save() semantics."""
 
-    def test_save_without_check_data_quality_arg(self, tmp_path):
+    def test_save_without_check_data_quality_arg(self):
         """Test plain save() without check_data_quality argument at all.
         
         This tests the original behavior: no check, returns None.
@@ -846,12 +854,13 @@ class TestSaveSemanticsBoundary:
         data = pd.DataFrame({"x": [1, 2, 3], "y": ["a", "b", "c"]})
         chart = alt.Chart(data).mark_point().encode(x="x", y="y")
 
-        filepath = tmp_path / "chart.json"
-        result = chart.save(filepath)
-        assert result is None
-        assert filepath.exists()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath = Path(tmpdir) / "chart.json"
+            result = chart.save(filepath)
+            assert result is None
+            assert filepath.exists()
 
-    def test_save_with_check_data_quality_false_explicit(self, tmp_path):
+    def test_save_with_check_data_quality_false_explicit(self):
         """Test save(check_data_quality=False) explicitly.
         
         Same behavior as plain save(): no check, returns None.
@@ -859,12 +868,13 @@ class TestSaveSemanticsBoundary:
         data = pd.DataFrame({"x": [1, 2, None], "y": ["a", "b", "c"]})
         chart = alt.Chart(data).mark_point().encode(x="x", y="y")
 
-        filepath = tmp_path / "chart.json"
-        result = chart.save(filepath, check_data_quality=False)
-        assert result is None
-        assert filepath.exists()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath = Path(tmpdir) / "chart.json"
+            result = chart.save(filepath, check_data_quality=False)
+            assert result is None
+            assert filepath.exists()
 
-    def test_save_with_check_data_quality_true_with_issues(self, tmp_path):
+    def test_save_with_check_data_quality_true_with_issues(self):
         """Test save(check_data_quality=True) with data quality issues.
         
         Returns DataQualityReport with issues.
@@ -872,19 +882,20 @@ class TestSaveSemanticsBoundary:
         data = pd.DataFrame({"x": [1, 2, None], "y": ["a", "b", "c"]})
         chart = alt.Chart(data).mark_point().encode(x="x", y="y")
 
-        filepath = tmp_path / "chart.json"
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            report = chart.save(filepath, check_data_quality=True)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath = Path(tmpdir) / "chart.json"
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                report = chart.save(filepath, check_data_quality=True)
+                
+                assert report is not None
+                assert isinstance(report, DataQualityReport)
+                assert report.has_warnings
+                assert len(w) >= 1
 
-            assert report is not None
-            assert isinstance(report, DataQualityReport)
-            assert report.has_warnings
-            assert len(w) >= 1
+            assert filepath.exists()
 
-        assert filepath.exists()
-
-    def test_save_with_check_data_quality_true_no_issues(self, tmp_path):
+    def test_save_with_check_data_quality_true_no_issues(self):
         """Test save(check_data_quality=True) with clean data.
         
         Returns DataQualityReport with no issues.
@@ -892,43 +903,47 @@ class TestSaveSemanticsBoundary:
         data = pd.DataFrame({"x": [1, 2, 3], "y": ["a", "b", "c"]})
         chart = alt.Chart(data).mark_point().encode(x="x", y="y")
 
-        filepath = tmp_path / "chart.json"
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            report = chart.save(filepath, check_data_quality=True)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath = Path(tmpdir) / "chart.json"
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                report = chart.save(filepath, check_data_quality=True)
+                
+                assert report is not None
+                assert isinstance(report, DataQualityReport)
+                assert not report.has_issues
+                assert len(w) == 0
 
-            assert report is not None
-            assert isinstance(report, DataQualityReport)
-            assert not report.has_issues
-            assert len(w) == 0
+            assert filepath.exists()
 
-        assert filepath.exists()
-
-    def test_save_three_modes_write_same_content(self, tmp_path):
+    def test_save_three_modes_write_same_content(self):
         """Verify all three save modes produce identical file content."""
         data = pd.DataFrame({"x": [1, 2, None], "y": ["a", "b", "c"]})
         chart = alt.Chart(data).mark_point().encode(x="x", y="y")
 
-        filepath1 = tmp_path / "chart_plain.json"
-        filepath2 = tmp_path / "chart_false.json"
-        filepath3 = tmp_path / "chart_true.json"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath1 = Path(tmpdir) / "chart_plain.json"
+            filepath2 = Path(tmpdir) / "chart_false.json"
+            filepath3 = Path(tmpdir) / "chart_true.json"
 
-        result1 = chart.save(filepath1)
-        result2 = chart.save(filepath2, check_data_quality=False)
-        result3 = chart.save(filepath3, check_data_quality=True)
+            result1 = chart.save(filepath1)
+            result2 = chart.save(filepath2, check_data_quality=False)
+            result3 = chart.save(filepath3, check_data_quality=True)
 
-        assert result1 is None
-        assert result2 is None
-        assert result3 is not None
+            assert result1 is None
+            assert result2 is None
+            assert result3 is not None
 
-        compare_multiple_saved_files_equal(
-            chart,
-            [filepath1, filepath2, filepath3],
-            format="json",
-            save_kwargs_list=[{}, {"check_data_quality": False}, {"check_data_quality": True}],
-        )
+            with open(filepath1, "r") as f:
+                content1 = json.load(f)
+            with open(filepath2, "r") as f:
+                content2 = json.load(f)
+            with open(filepath3, "r") as f:
+                content3 = json.load(f)
 
-    def test_save_check_data_quality_does_not_block_writing(self, tmp_path):
+            assert content1 == content2 == content3
+
+    def test_save_check_data_quality_does_not_block_writing(self):
         """Even with data quality issues, save() should still write the file."""
         mixed_vals = []
         for i in range(30):
@@ -944,20 +959,19 @@ class TestSaveSemanticsBoundary:
         )
         chart = alt.Chart(data).mark_point().encode(x="missing", y="high_card")
 
-        filepath = tmp_path / "chart.json"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath = Path(tmpdir) / "chart.json"
+            
+            with warnings.catch_warnings(record=True):
+                warnings.simplefilter("always")
+                report = chart.save(filepath, check_data_quality=True, high_cardinality_threshold=30)
 
-        with warnings.catch_warnings(record=True):
-            warnings.simplefilter("always")
-            report = chart.save(
-                filepath, check_data_quality=True, high_cardinality_threshold=30
-            )
-
-        assert filepath.exists()
-        assert report is not None
-        assert len(report.by_type("missing_values")) == 1
-        assert len(report.by_type("mixed_types")) == 1
-        assert len(report.by_type("mixed_date_formats")) == 1
-        assert len(report.by_type("high_cardinality")) >= 1
+            assert filepath.exists()
+            assert report is not None
+            assert len(report.by_type("missing_values")) == 1
+            assert len(report.by_type("mixed_types")) == 1
+            assert len(report.by_type("mixed_date_formats")) == 1
+            assert len(report.by_type("high_cardinality")) >= 1
 
 
 class TestCompositeChartFourStructures:
